@@ -31,6 +31,22 @@ def _sheet(content):
     return openpyxl.load_workbook(io.BytesIO(content)).active
 
 
+def test_report_labels_are_saved_as_text():
+    label = "=1+1"
+    data = _data()
+    data.hall_names[H1] = label
+    data.types[0] = (T1, label)
+    template = ReportTemplate(
+        groups=[TemplateGroup(id=None, name=label, show_subtotal=True, hall_ids=[H1])],
+        totals=[TemplateTotal(id=None, name=label, all_halls=True, hall_ids=[])],
+    )
+    for exporter in (report_excel.daily_report_to_xlsx, report_excel.period_report_to_xlsx):
+        ws = _sheet(exporter(data, template, show_reserve=False))
+        labels = [cell for row in ws.iter_rows() for cell in row if cell.value == label]
+        assert labels
+        assert all(cell.data_type == "s" for cell in labels)
+
+
 def test_daily_layout_with_groups_and_total():
     template = ReportTemplate(
         groups=[TemplateGroup(id=None, name="Студенты", show_subtotal=True,

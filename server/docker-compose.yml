@@ -72,7 +72,7 @@ services:
       LDAP_USER_FILTER: ${LDAP_USER_FILTER:-}
       LDAP_SYNC_FILTER: ${LDAP_SYNC_FILTER:-}
       LDAP_TIMEOUT: ${LDAP_TIMEOUT:-5}
-      LDAP_SYNC_ENABLED: ${LDAP_SYNC_ENABLED:-false}
+      LDAP_SYNC_ENABLED: ${LDAP_SYNC_ENABLED:-true}
       LDAP_SYNC_HOUR: ${LDAP_SYNC_HOUR:-23}
     # Доступно только frontend'у внутри сети compose (наружу порт не публикуется).
     expose:

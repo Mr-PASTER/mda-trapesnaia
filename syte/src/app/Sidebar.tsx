@@ -21,6 +21,7 @@ const NAV: Record<string, Item[]> = {
   // Оператор имеет доступ ко всем панелям.
   operator: [
     { to: "/operator/users", label: "Пользователи", icon: "user" },
+    { to: "/operator/hall-assignment", label: "Распределение по залам", icon: "hall" },
     { to: "/operator/halls", label: "Залы", icon: "hall" },
     { to: "/operator/meal-types", label: "Типы питания", icon: "bowl" },
     { to: "/operator/rules", label: "Правила", icon: "rules" },
@@ -66,25 +67,26 @@ export function Sidebar() {
   return (
     <aside
       className={`flex shrink-0 flex-col border-r border-border bg-chrome transition-all ${
-        open ? "w-56" : "w-14"
+        open ? "w-14 md:w-56" : "w-14"
       }`}
     >
       <button
         onClick={() => setOpen((v) => !v)}
-        className="m-2 flex min-h-11 items-center justify-center rounded-xl text-sm text-muted hover:bg-paper"
+        className="m-2 hidden min-h-11 shrink-0 items-center justify-center rounded-xl text-sm text-muted hover:bg-paper md:flex"
         aria-label={open ? "Свернуть меню" : "Развернуть меню"}
       >
         {open ? "«" : "»"}
       </button>
-      <nav className="flex flex-1 flex-col gap-1 px-2">
+      <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto px-1 md:px-2">
         {items.map((i) => (
           <NavLink
             key={i.to}
             to={i.to}
             title={i.label}
+            aria-label={i.label}
             className={({ isActive }) =>
-              `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${
-                open ? "" : "justify-center"
+              `flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-1.5 text-sm md:px-3 ${
+                open ? "justify-center md:justify-start" : "justify-center"
               } ${isActive ? "bg-accent text-on-accent" : "text-ink hover:bg-paper"}`
             }
           >
@@ -97,9 +99,9 @@ export function Sidebar() {
                 />
               )}
             </span>
-            {open && <span className="truncate">{i.label}</span>}
+            {open && <span className="hidden truncate md:block">{i.label}</span>}
             {open && i.soon && (
-              <span className="ml-auto rounded-full border border-border px-1.5 text-[10px] text-muted">
+              <span className="ml-auto hidden rounded-full border border-border px-1.5 text-[10px] text-muted md:inline">
                 скоро
               </span>
             )}
@@ -109,12 +111,13 @@ export function Sidebar() {
       <button
         onClick={handleLogout}
         title="Выйти"
-        className={`m-2 flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-muted hover:bg-paper ${
-          open ? "" : "justify-center"
+        aria-label="Выйти"
+        className={`m-2 flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-sm text-muted hover:bg-paper ${
+          open ? "justify-center md:justify-start" : "justify-center"
         }`}
       >
         <Icon name="logout" />
-        {open && <span>Выйти</span>}
+        {open && <span className="hidden md:inline">Выйти</span>}
       </button>
     </aside>
   );

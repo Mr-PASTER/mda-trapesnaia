@@ -169,7 +169,7 @@ async def test_api_login_success(client, halls, ldap):
     body = resp.json()
     assert body["login"] == "ivan"
     assert body["auth_source"] == "ldap"
-    assert body["halls"] == [{"id": str(halls.id), "name": "Зал А"}]
+    assert body["halls"] == []
 
 
 async def test_api_login_invalid_credentials(client, halls, ldap):
@@ -198,7 +198,7 @@ async def test_api_login_ldap_unavailable(client, halls, ldap):
     assert resp.json()["detail"] == "ldap_unavailable"
 
 
-async def test_api_login_no_hall(client, ldap):
+async def test_api_login_without_any_halls(client, ldap):
     ldap(identity=identity())
 
     resp = await client.post(
@@ -207,5 +207,5 @@ async def test_api_login_no_hall(client, ldap):
         headers=HEADERS,
     )
 
-    assert resp.status_code == 503
-    assert resp.json()["detail"] == "no_hall_available"
+    assert resp.status_code == 200
+    assert resp.json()["halls"] == []

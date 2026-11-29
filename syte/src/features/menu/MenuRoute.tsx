@@ -32,5 +32,14 @@ export function MenuRoute() {
     );
   }
 
+  if (me?.role === "eater" && me.halls.length === 0) {
+    return (
+      <div className="mx-auto max-w-5xl p-4">
+        <h1 className="mb-4 text-xl font-semibold">Моё меню</h1>
+        <EmptyState title="Вам пока не назначен зал" hint="Вы не участвуете в питании до назначения зала оператором." />
+      </div>
+    );
+  }
+
   return <MenuPage target={{ mode: "self" }} />;
 }

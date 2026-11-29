@@ -1,3 +1,7 @@
+from collections import OrderedDict, deque
+from math import ceil
+from time import monotonic
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,9 +14,41 @@ from app.models import Hall, User, UserHall
 from app.schemas.auth import LoginRequest
 from app.schemas.user import HallBrief, MeOut
 from app.services import auth
-from app.services.ldap_users import NoHallAvailable
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_LOGIN_ATTEMPT_LIMIT = 5
+_LOGIN_WINDOW_SECONDS = 60
+_MAX_TRACKED_LOGINS = 32768
+_login_attempts: OrderedDict[str, deque[float]] = OrderedDict()
+
+
+def _reserve_login_attempt(login: str) -> int | None:
+    now = monotonic()
+    cutoff = now - _LOGIN_WINDOW_SECONDS
+    # Порядок соответствует последней принятой попытке по каждому логину.
+    while _login_attempts:
+        oldest = next(iter(_login_attempts.values()))
+        if oldest[-1] > cutoff:
+            break
+        _login_attempts.popitem(last=False)
+
+    attempts = _login_attempts.get(login)
+    if attempts is None:
+        if len(_login_attempts) >= _MAX_TRACKED_LOGINS:
+            first_expiry = next(iter(_login_attempts.values()))[-1] + _LOGIN_WINDOW_SECONDS
+            return ceil(first_expiry - now)
+        attempts = deque()
+        _login_attempts[login] = attempts
+
+    while attempts and attempts[0] <= cutoff:
+        attempts.popleft()
+    if len(attempts) >= _LOGIN_ATTEMPT_LIMIT:
+        return ceil(attempts[0] + _LOGIN_WINDOW_SECONDS - now)
+
+    attempts.append(now)
+    _login_attempts.move_to_end(login)
+    return None
 
 
 async def _me_out(db: AsyncSession, user: User) -> MeOut:
@@ -35,15 +71,21 @@ async def login(
     x_device_fingerprint: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ) -> MeOut:
+    normalized_login = payload.login.strip().lower()
+    if not normalized_login or len(normalized_login) > 100:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials")
+    retry_after = _reserve_login_attempt(normalized_login)
+    if retry_after is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="login_rate_limited",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         user = await auth.authenticate(db, payload.login, payload.password)
     except LdapUnavailable:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="ldap_unavailable"
-        )
-    except NoHallAvailable:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="no_hall_available"
         )
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials")

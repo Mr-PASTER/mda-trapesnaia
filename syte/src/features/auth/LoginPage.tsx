@@ -25,7 +25,11 @@ export function LoginPage() {
       await queryClient.invalidateQueries({ queryKey: ["me"] });
       navigate("/", { replace: true });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 503) {
+      if (err instanceof ApiError && err.status === 429) {
+        setError("Слишком много попыток для этого логина. Попробуйте снова чуть позже");
+      } else if (err instanceof ApiError && err.detail === "no_hall_available") {
+        setError("Нет активного зала для назначения. Обратитесь к оператору");
+      } else if (err instanceof ApiError && err.detail === "ldap_unavailable") {
         setError("Каталог недоступен, попробуйте позже");
       } else if (err instanceof ApiError && err.status === 401) {
         setError("Неверный логин или пароль");

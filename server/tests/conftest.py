@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.api.v1.routers import auth as auth_router
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
@@ -50,6 +51,8 @@ async def db_session():
 
 @pytest.fixture
 async def client():
+    auth_router._login_attempts.clear()
+
     # Приложение ходит в БД через get_db (SessionLocal из app.db.session).
     # Переопределяем зависимость на тестовую NullPool-сессию, чтобы HTTP-клиент
     # работал с той же тестовой БД, что и db_session, и не переиспользовал

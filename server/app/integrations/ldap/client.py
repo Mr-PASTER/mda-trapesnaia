@@ -19,7 +19,6 @@ from ldap3.core.results import (
     RESULT_INVALID_CREDENTIALS,
     RESULT_INVALID_DN_SYNTAX,
     RESULT_NO_SUCH_OBJECT,
-    RESULT_SIZE_LIMIT_EXCEEDED,
     RESULT_STRONGER_AUTH_REQUIRED,
     RESULT_SUCCESS,
     RESULT_UNWILLING_TO_PERFORM,
@@ -193,6 +192,7 @@ class _Ldap3Connection:
                 read_only=True,
                 receive_timeout=_receive_timeout(settings.timeout),
                 auto_bind=False,
+                auto_referrals=False,
                 raise_exceptions=False,
             )
             # ldap3.Connection.open() возвращает None, а не bool: при ошибке он
@@ -262,12 +262,18 @@ class _Ldap3Connection:
 
         # ldap3 возвращает False и при успешном поиске без записей, поэтому
         # ориентируемся на код результата LDAP, а не на bool.
-        result_code = self._connection.result.get("result")
-        if result_code not in (RESULT_SUCCESS, RESULT_SIZE_LIMIT_EXCEEDED):
-            description = self._connection.result.get("description")
+        result = self._connection.result or {}
+        result_code = result.get("result")
+        if result_code != RESULT_SUCCESS:
+            description = result.get("description") or "нет результата"
             raise LdapUnavailable(
                 f"поиск в LDAP завершился ошибкой: {description}"
             )
+        if any(
+            item.get("type") == "searchResRef"
+            for item in (self._connection.response or [])
+        ):
+            raise LdapUnavailable("LDAP вернул неполный результат поиска с перенаправлением")
 
         logger.debug(
             "LDAP: результат поиска %s, записей: %d",
@@ -382,7 +388,7 @@ class LdapAuthenticator:
         if not self._bind_user(entry.dn, password):
             return None
 
-        uid = _as_text(entry.attributes.get(self._settings.id_attr)) or entry.dn
+        uid = self._entry_uid(entry)
         full_name = (
             _as_text(entry.attributes.get(self._settings.name_attr)) or login
         )
@@ -393,22 +399,28 @@ class LdapAuthenticator:
             full_name=full_name,
         )
 
-    def identity_from_entry(self, entry: DirectoryEntry) -> LdapIdentity | None:
+    def identity_from_entry(self, entry: DirectoryEntry) -> LdapIdentity:
         """Собирает учётную запись из записи каталога (для синка)."""
         login = _as_text(entry.attributes.get(self._settings.login_attr)).strip().lower()
         if not login:
-            logger.warning(
-                "LDAP: у записи %s нет атрибута %s — пропуск",
-                entry.dn,
-                self._settings.login_attr,
+            raise LdapUnavailable(
+                f"в результате LDAP отсутствует атрибут {self._settings.login_attr}"
             )
-            return None
-        uid = _as_text(entry.attributes.get(self._settings.id_attr)) or entry.dn
+        uid = self._entry_uid(entry)
         full_name = _as_text(entry.attributes.get(self._settings.name_attr)) or login
         return LdapIdentity(uid=uid, dn=entry.dn, login=login, full_name=full_name)
 
-    def list_entries_sync(self, search_filter: str) -> list[DirectoryEntry]:
-        """Ищет все записи под ``LDAP_BASE_DN`` сервисной учёткой."""
+    def _entry_uid(self, entry: DirectoryEntry) -> str:
+        uid = _as_text(entry.attributes.get(self._settings.id_attr))
+        if not uid.strip():
+            raise LdapUnavailable(
+                f"в результате LDAP отсутствует идентификатор {self._settings.id_attr}"
+            )
+        return uid
+
+    def _search_entries(
+        self, search_filter: str, attributes: Sequence[str], *, size_limit: int
+    ) -> list[DirectoryEntry]:
         base_dn = self._settings.base_dn
         bind_dn = self._settings.bind_dn
         bind_password = self._settings.bind_password
@@ -422,12 +434,8 @@ class LdapAuthenticator:
             return connection.search(
                 base_dn,
                 search_filter,
-                attributes=[
-                    self._settings.login_attr,
-                    self._settings.name_attr,
-                    self._settings.id_attr,
-                ],
-                size_limit=0,
+                attributes=attributes,
+                size_limit=size_limit,
             )
         finally:
             connection.unbind()
@@ -435,7 +443,30 @@ class LdapAuthenticator:
     async def list_entries(self, search_filter: str) -> list[DirectoryEntry]:
         return await asyncio.to_thread(self.list_entries_sync, search_filter)
 
-    def build_search_filter(self, login: str) -> str:
+    def list_entries_sync(self, search_filter: str) -> list[DirectoryEntry]:
+        """Ищет все записи под ``LDAP_BASE_DN`` сервисной учёткой."""
+        return self._search_entries(
+            search_filter,
+            [self._settings.login_attr, self._settings.name_attr, self._settings.id_attr],
+            size_limit=0,
+        )
+
+    async def login_exists(self, login: str) -> bool:
+        escaped = escape_filter_chars(login)
+        search_filter = (
+            f"(|({self._settings.login_attr}={escaped})"
+            f"{self.build_search_filter(login, apply_user_filter=False)})"
+        )
+        entries = await asyncio.to_thread(
+            self._search_entries, search_filter, [], size_limit=2
+        )
+        return bool(entries)
+
+    async def matches_identity(self, login: str, uid: str) -> bool:
+        entry = await asyncio.to_thread(self._find_entry, self.build_search_filter(login))
+        return entry is not None and self._entry_uid(entry) == uid
+
+    def build_search_filter(self, login: str, *, apply_user_filter: bool = True) -> str:
         """Собирает фильтр поиска, экранируя логин по RFC 4515.
 
         Поддерживаются оба плейсхолдера: ``{login}`` и ``%uid`` (стиль
@@ -446,30 +477,16 @@ class LdapAuthenticator:
             "{login}", escaped
         ).replace("%uid", escaped)
         user_filter = (self._settings.user_filter or "").strip()
-        if user_filter:
+        if apply_user_filter and user_filter:
             return f"(&{login_filter}{user_filter})"
         return login_filter
 
     def _find_entry(self, search_filter: str) -> DirectoryEntry | None:
-        base_dn = self._settings.base_dn
-        bind_dn = self._settings.bind_dn
-        bind_password = self._settings.bind_password
-
-        if not base_dn or not bind_dn or bind_password is None:
-            raise LdapUnavailable("LDAP настроен не полностью")
-
-        connection = self._connector.connect()
-        try:
-            if not connection.bind(bind_dn, bind_password):
-                raise LdapUnavailable("сервисная учётка LDAP не прошла bind")
-            entries = connection.search(
-                base_dn,
-                search_filter,
-                attributes=[self._settings.name_attr, self._settings.id_attr],
-                size_limit=2,
-            )
-        finally:
-            connection.unbind()
+        entries = self._search_entries(
+            search_filter,
+            [self._settings.name_attr, self._settings.id_attr],
+            size_limit=2,
+        )
 
         if not entries:
             return None

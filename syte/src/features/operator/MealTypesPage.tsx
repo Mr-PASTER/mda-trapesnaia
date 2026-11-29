@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Table, Td, Th } from "../../components/ui/Table";
+import { ResponsiveRow, ResponsiveTd, Table, TableActions, Th } from "../../components/ui/Table";
 import { Select } from "../../components/ui/Select";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
@@ -104,8 +104,8 @@ export function MealTypesPage() {
 
       {isLoading && <Spinner />}
       {data && (
-        <Table>
-          <thead>
+        <Table responsive>
+          <thead className="hidden lg:table-header-group">
             <tr>
               <Th>Иконка</Th>
               <Th>Название</Th>
@@ -114,10 +114,10 @@ export function MealTypesPage() {
               <Th className="text-right">Действия</Th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="block lg:table-row-group">
             {data.map((type) => (
-              <tr key={type.id}>
-                <Td>
+              <ResponsiveRow key={type.id} summary={<><span className="block font-medium">{type.name}</span><span className="block text-xs text-muted">{type.is_active ? "активен" : "выключен"}</span></>}>
+                <ResponsiveTd label="Иконка">
                   {editing?.id === type.id ? (
                     <IconSelect
                       value={editing.icon}
@@ -128,15 +128,15 @@ export function MealTypesPage() {
                   ) : (
                     <MealTypeIcon icon={type.icon} className="h-5 w-5 text-muted" />
                   )}
-                </Td>
-                <Td>
+                </ResponsiveTd>
+                <ResponsiveTd label="Название">
                   {editing?.id === type.id ? (
                     <Input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
                   ) : (
                     type.name
                   )}
-                </Td>
-                <Td>
+                </ResponsiveTd>
+                <ResponsiveTd label="Порядок">
                   {editing?.id === type.id ? (
                     <Input
                       type="number"
@@ -148,11 +148,11 @@ export function MealTypesPage() {
                   ) : (
                     type.sort_order
                   )}
-                </Td>
-                <Td>{type.is_active ? <Badge>активен</Badge> : <Badge tone="accent">выключен</Badge>}</Td>
-                <Td className="text-right">
+                </ResponsiveTd>
+                <ResponsiveTd label="Статус">{type.is_active ? <Badge>активен</Badge> : <Badge tone="accent">выключен</Badge>}</ResponsiveTd>
+                <ResponsiveTd className="text-right">
                   {editing?.id === type.id ? (
-                    <div className="flex justify-end gap-2">
+                    <TableActions>
                       <Button variant="ghost" onClick={() => setEditing(null)}>
                         Отмена
                       </Button>
@@ -177,9 +177,9 @@ export function MealTypesPage() {
                       >
                         Сохранить
                       </Button>
-                    </div>
+                    </TableActions>
                   ) : (
-                    <div className="flex justify-end gap-2">
+                    <TableActions>
                       <Button
                         variant="ghost"
                         onClick={() =>
@@ -208,10 +208,10 @@ export function MealTypesPage() {
                           Выключить
                         </Button>
                       )}
-                    </div>
+                    </TableActions>
                   )}
-                </Td>
-              </tr>
+                </ResponsiveTd>
+              </ResponsiveRow>
             ))}
           </tbody>
         </Table>

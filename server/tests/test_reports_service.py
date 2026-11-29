@@ -1,7 +1,10 @@
 import datetime as dt
 
+from sqlalchemy import select
+
 from app.models import (
-    Day, DayHallMeal, Hall, MealKind, MealType, Request, RequestItem, User, UserHall, UserRole,
+    Day, DayHallMeal, Hall, MealKind, MealType, Request, RequestItem, User, UserHall,
+    UserMealDefault, UserRole,
 )
 from app.services import reports
 
@@ -76,3 +79,51 @@ async def test_daily_report_counts_going_and_reserve(db_session):
     # полдник не подаётся -> не учитывается даже если бы шли
     snack = next(m for m in hall_rep.meals if m.meal_kind == MealKind.snack)
     assert snack.total == 0
+
+
+async def test_grouped_reports_preserve_hall_and_request_rules(db_session):
+    hall, meat, fish, e1, e2 = await _setup(db_session)
+    start = dt.date(2026, 6, 10)
+    end = start + dt.timedelta(days=1)
+    other_hall = Hall(name="Зал №2")
+    inactive_type = MealType(name="Архивный тип", is_active=False)
+    next_day = Day(date=end)
+    db_session.add_all([other_hall, inactive_type, next_day])
+    await db_session.flush()
+    excluded = User(
+        login="excluded", full_name="Питающийся", role=UserRole.eater,
+        default_meal_type_id=inactive_type.id,
+    )
+    request = Request(user_id=e1.id, date=end, meal_type_id=None)
+    e1.default_meal_type_id = fish.id
+    db_session.add_all([excluded, request, Request(user_id=e2.id, date=start)])
+    await db_session.flush()
+
+    day = (await db_session.execute(
+        select(Day).where(Day.date == start)
+    )).scalar_one()
+    db_session.add_all([
+        UserHall(user_id=e1.id, hall_id=other_hall.id),
+        UserHall(user_id=excluded.id, hall_id=hall.id),
+        UserMealDefault(user_id=e1.id, meal_kind=MealKind.breakfast, is_going=True),
+        UserMealDefault(user_id=e1.id, meal_kind=MealKind.snack, is_going=True),
+        UserMealDefault(user_id=e2.id, meal_kind=MealKind.breakfast, is_going=True),
+        UserMealDefault(user_id=excluded.id, meal_kind=MealKind.breakfast, is_going=True),
+        DayHallMeal(day_id=day.id, hall_id=other_hall.id, meal_kind=MealKind.breakfast),
+        DayHallMeal(day_id=day.id, hall_id=other_hall.id, meal_kind=MealKind.snack),
+        DayHallMeal(day_id=next_day.id, hall_id=other_hall.id, meal_kind=MealKind.breakfast),
+        RequestItem(
+            request_id=request.id, meal_kind=MealKind.breakfast, is_going=True, is_reserve=True,
+        ),
+    ])
+
+    daily = await reports.build_daily_report(db_session, on_date=start, hall_id=hall.id)
+    period = await reports.build_period_report(db_session, start=start, end=end, hall_id=hall.id)
+    matrix = await reports.build_period_matrix(db_session, start=start, end=end, hall_id=hall.id)
+
+    assert daily.grand_total == 2
+    assert period.grand_total == 3
+    assert period.grand_reserve_total == 1
+    assert matrix.counts[start][hall.id].by_type[MealKind.breakfast][fish.id] == 1
+    assert matrix.counts[start][hall.id].by_type[MealKind.snack][fish.id] == 1
+    assert matrix.counts[end][hall.id].reserve[MealKind.breakfast][meat.id] == 1

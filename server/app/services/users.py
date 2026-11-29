@@ -4,11 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
 from app.models import AuthSource, Hall, MealType, User, UserRole
+from app.repositories import sessions as sessions_repo
 from app.repositories import users as repo
-from app.services import audit
+from app.services import audit, ldap as ldap_service
 
 _HALL_RULES = {
-    UserRole.eater: (1, 1),
+    UserRole.eater: (0, 1),
     UserRole.admin: (1, None),
     UserRole.accountant: (0, 0),
     UserRole.operator: (0, 0),
@@ -31,7 +32,11 @@ class PasswordNotAllowed(Exception):
     """Пароль LDAP-учётки меняется только в каталоге."""
 
 
-def _validate_halls(role: UserRole, hall_ids: list[uuid.UUID]) -> None:
+class LdapRestoreNotAllowed(Exception):
+    """Существующая LDAP-привязка не подтверждена."""
+
+
+def validate_halls(role: UserRole, hall_ids: list[uuid.UUID]) -> None:
     lo, hi = _HALL_RULES[role]
     n = len(set(hall_ids))
     if n < lo or (hi is not None and n > hi):
@@ -78,10 +83,12 @@ async def create_user(
     default_meal_type_id: uuid.UUID | None = None,
 ) -> User:
     login = login.lower().strip()
+    if hall_ids:
+        raise InvalidHalls("halls_can_be_assigned_after_creation")
     if await repo.get_by_login(db, login) is not None:
         raise LoginAlreadyExists(login)
-    _validate_halls(role, hall_ids)
-    await _validate_hall_ids(db, hall_ids)
+    if await ldap_service.login_exists(login):
+        raise LoginAlreadyExists(login)
     await _validate_default_type(db, default_meal_type_id)
 
     user = await repo.add(
@@ -94,7 +101,6 @@ async def create_user(
             default_meal_type_id=default_meal_type_id,
         ),
     )
-    await repo.replace_halls(db, user.id, hall_ids)
     await audit.record(
         db, actor_id=actor_id, action="create", entity_type="user",
         entity_id=str(user.id),
@@ -115,14 +121,14 @@ async def update_user(
     full_name: str | None = None, role: UserRole | None = None,
     default_meal_type_id: uuid.UUID | None = None,
 ) -> User:
-    user = await repo.get_by_id(db, user_id)
+    user = await db.get(User, user_id, with_for_update=True)
     if user is None:
         raise LookupError("user_not_found")
     if full_name is not None:
         user.full_name = full_name
     if role is not None and role != user.role:
         cleared = await _trim_halls_for_role(db, user, role)
-        _validate_halls(role, list(await repo.hall_ids_of(db, user.id)))
+        validate_halls(role, list(await repo.hall_ids_of(db, user.id)))
         user.role = role
     else:
         cleared = []
@@ -151,6 +157,7 @@ async def set_password(
         raise PasswordNotAllowed(str(user.id))
     user.password_hash = hash_password(password)
     await db.flush()
+    await sessions_repo.revoke_for_user(db, user.id)
     await audit.record(
         db, actor_id=actor_id, action="set_password", entity_type="user",
         entity_id=str(user.id), details=None,
@@ -161,10 +168,10 @@ async def set_halls(
     db: AsyncSession, *, actor_id: uuid.UUID, user_id: uuid.UUID,
     hall_ids: list[uuid.UUID],
 ) -> None:
-    user = await repo.get_by_id(db, user_id)
+    user = await db.get(User, user_id, with_for_update=True)
     if user is None:
         raise LookupError("user_not_found")
-    _validate_halls(user.role, hall_ids)
+    validate_halls(user.role, hall_ids)
     await _validate_hall_ids(db, hall_ids)
     await repo.replace_halls(db, user.id, hall_ids)
     await audit.record(
@@ -182,6 +189,24 @@ async def deactivate_user(db: AsyncSession, *, actor_id: uuid.UUID, user_id: uui
     await audit.record(
         db, actor_id=actor_id, action="delete", entity_type="user",
         entity_id=str(user.id), details={"soft": True},
+    )
+
+
+async def restore_ldap_user(db: AsyncSession, *, actor_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    user = await db.get(User, user_id, with_for_update=True)
+    if user is None:
+        raise LookupError("user_not_found")
+    if user.auth_source != AuthSource.ldap or not user.ldap_uid:
+        raise LdapRestoreNotAllowed()
+    if user.is_active:
+        return
+    if not await ldap_service.matches_identity(user.login, user.ldap_uid):
+        raise LdapRestoreNotAllowed()
+
+    user.is_active = True
+    await sessions_repo.revoke_for_user(db, user.id)
+    await audit.record(
+        db, actor_id=actor_id, action="restore", entity_type="user", entity_id=str(user.id),
     )
 
 

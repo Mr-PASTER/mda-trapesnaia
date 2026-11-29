@@ -6,7 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
 from app.db.session import SessionLocal
+from app.integrations.ldap import LdapUnavailable
 from app.models import AppSettings, MealType, User, UserRole
+from app.repositories import users as users_repo
+from app.services import ldap as ldap_service
 
 DEFAULT_MEAL_TYPES = [("Мясо", "meat"), ("Пост", "lent"), ("Рыба", "fish")]
 
@@ -42,9 +45,21 @@ async def ensure_first_operator(
     if has_operator is not None:
         return False
 
+    login = operator_login.lower().strip()
+    if await users_repo.get_by_login(db, login) is not None:
+        print("seed: логин уже занят — оператор не создан")
+        return False
+    try:
+        if await ldap_service.login_exists(login):
+            print("seed: логин уже занят в LDAP — оператор не создан")
+            return False
+    except LdapUnavailable:
+        print("seed: не удалось проверить логин в LDAP — оператор не создан")
+        return False
+
     db.add(
         User(
-            login=operator_login.lower().strip(),
+            login=login,
             password_hash=hash_password(operator_password),
             full_name="Оператор",
             role=UserRole.operator,
@@ -84,7 +99,7 @@ async def main() -> None:
         elif await ensure_first_operator(db, login, password):
             print(f"seed: создан оператор '{login.lower()}'")
         else:
-            print("seed: оператор уже существует — пропущено")
+            print("seed: автоматическое создание оператора пропущено")
 
         await db.commit()
 

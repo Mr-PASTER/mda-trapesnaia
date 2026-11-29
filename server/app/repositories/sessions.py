@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -27,3 +27,11 @@ async def get_by_token_hash(db: AsyncSession, token_hash: str) -> UserSession | 
         select(UserSession).where(UserSession.token_hash == token_hash)
     )
     return result.scalar_one_or_none()
+
+
+async def revoke_for_user(db: AsyncSession, user_id) -> None:
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )

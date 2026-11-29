@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLogs } from "../../api/operator";
 import { todayIso } from "../../lib/dates";
-import { Table, Td, Th } from "../../components/ui/Table";
+import { ResponsiveRow, ResponsiveTd, Table, Th } from "../../components/ui/Table";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Spinner } from "../../components/ui/Spinner";
@@ -44,8 +44,8 @@ export function LogsPage() {
       {isError && <p className="text-sm font-medium text-accent">Не удалось загрузить логи</p>}
       {data && data.length === 0 && <EmptyState title="За выбранный период логов нет" />}
       {data && data.length > 0 && (
-        <Table>
-          <thead>
+        <Table responsive>
+          <thead className="hidden lg:table-header-group">
             <tr>
               <Th>Время</Th>
               <Th>Действие</Th>
@@ -54,15 +54,15 @@ export function LogsPage() {
               <Th>Пользователь</Th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="block lg:table-row-group">
             {data.map((log) => (
-              <tr key={log.id}>
-                <Td>{formatDateTime(log.created_at)}</Td>
-                <Td>{log.action}</Td>
-                <Td>{log.entity_type}</Td>
-                <Td>{log.entity_id ?? "—"}</Td>
-                <Td>{log.user_id ?? "—"}</Td>
-              </tr>
+              <ResponsiveRow key={log.id} summary={<><span className="block font-medium">{log.action} · {log.entity_type}</span><span className="block text-xs text-muted">{formatDateTime(log.created_at)}</span></>}>
+                <ResponsiveTd label="Время">{formatDateTime(log.created_at)}</ResponsiveTd>
+                <ResponsiveTd label="Действие">{log.action}</ResponsiveTd>
+                <ResponsiveTd label="Тип сущности">{log.entity_type}</ResponsiveTd>
+                <ResponsiveTd label="ID сущности">{log.entity_id ?? "—"}</ResponsiveTd>
+                <ResponsiveTd label="Пользователь">{log.user_id ?? "—"}</ResponsiveTd>
+              </ResponsiveRow>
             ))}
           </tbody>
         </Table>

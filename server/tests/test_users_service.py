@@ -13,32 +13,36 @@ async def _ctx(db_session):
     return actor, hall, mt
 
 
-async def test_create_eater_requires_exactly_one_hall(db_session):
+async def test_create_eater_has_no_hall_and_can_be_assigned_later(db_session):
     actor, hall, mt = await _ctx(db_session)
     with pytest.raises(users.InvalidHalls):
         await users.create_user(
             db_session, actor_id=actor.id, login="ivan", password="p",
-            full_name="Иван", role=UserRole.eater, hall_ids=[],
+            full_name="Иван", role=UserRole.eater, hall_ids=[hall.id],
         )
     u = await users.create_user(
         db_session, actor_id=actor.id, login="ivan", password="p",
-        full_name="Иван", role=UserRole.eater, hall_ids=[hall.id],
+        full_name="Иван", role=UserRole.eater, hall_ids=[],
         default_meal_type_id=mt.id,
     )
     assert u.login == "ivan"
+    assert await users.repo.hall_ids_of(db_session, u.id) == set()
+    await users.set_halls(db_session, actor_id=actor.id, user_id=u.id, hall_ids=[hall.id])
     assert await users.repo.hall_ids_of(db_session, u.id) == {hall.id}
+    await users.set_halls(db_session, actor_id=actor.id, user_id=u.id, hall_ids=[])
+    assert await users.repo.hall_ids_of(db_session, u.id) == set()
 
 
 async def test_duplicate_login(db_session):
     actor, hall, mt = await _ctx(db_session)
     await users.create_user(
         db_session, actor_id=actor.id, login="ivan", password="p",
-        full_name="Иван", role=UserRole.eater, hall_ids=[hall.id],
+        full_name="Иван", role=UserRole.eater, hall_ids=[],
     )
     with pytest.raises(users.LoginAlreadyExists):
         await users.create_user(
             db_session, actor_id=actor.id, login="IVAN", password="p",
-            full_name="Иван 2", role=UserRole.eater, hall_ids=[hall.id],
+            full_name="Иван 2", role=UserRole.eater, hall_ids=[],
         )
 
 
@@ -46,7 +50,7 @@ async def test_set_halls_and_soft_hard_delete(db_session):
     actor, hall, mt = await _ctx(db_session)
     u = await users.create_user(
         db_session, actor_id=actor.id, login="ivan", password="p",
-        full_name="Иван", role=UserRole.eater, hall_ids=[hall.id],
+        full_name="Иван", role=UserRole.eater, hall_ids=[],
     )
     await users.deactivate_user(db_session, actor_id=actor.id, user_id=u.id)
     assert u.is_active is False
@@ -59,8 +63,9 @@ async def test_role_change_without_halls_clears_them(db_session, new_role):
     actor, hall, mt = await _ctx(db_session)
     eater = await users.create_user(
         db_session, actor_id=actor.id, login="ivan", password="p",
-        full_name="Иван", role=UserRole.eater, hall_ids=[hall.id],
+        full_name="Иван", role=UserRole.eater, hall_ids=[],
     )
+    await users.set_halls(db_session, actor_id=actor.id, user_id=eater.id, hall_ids=[hall.id])
 
     updated = await users.update_user(
         db_session, actor_id=actor.id, user_id=eater.id, role=new_role,
@@ -77,8 +82,9 @@ async def test_admin_to_eater_keeps_single_hall(db_session):
     await db_session.flush()
     user = await users.create_user(
         db_session, actor_id=actor.id, login="boss", password="p",
-        full_name="Босс", role=UserRole.admin, hall_ids=[hall_a.id, hall_b.id],
+        full_name="Босс", role=UserRole.admin, hall_ids=[],
     )
+    await users.set_halls(db_session, actor_id=actor.id, user_id=user.id, hall_ids=[hall_a.id, hall_b.id])
 
     await users.update_user(
         db_session, actor_id=actor.id, user_id=user.id, role=UserRole.eater,

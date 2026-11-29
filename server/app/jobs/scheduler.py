@@ -18,10 +18,10 @@ def create_scheduler() -> AsyncIOScheduler:
         replace_existing=True,
     )
     ldap_settings = ldap_service.get_ldap_settings()
-    if ldap_settings.sync_enabled:
+    if ldap_settings.enabled and ldap_settings.sync_enabled and ldap_settings.import_filter():
         scheduler.add_job(
             run_ldap_sync,
-            CronTrigger(hour=ldap_settings.sync_hour, minute=59),
+            CronTrigger(hour=ldap_settings.sync_hour, minute=59, timezone=settings.timezone),
             id="ldap_sync",
             replace_existing=True,
         )

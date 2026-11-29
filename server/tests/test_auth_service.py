@@ -2,7 +2,7 @@ import pytest
 
 from app.core.security import hash_password
 from app.models import User, UserRole
-from app.services import auth
+from app.services import auth, users
 
 
 @pytest.fixture
@@ -37,3 +37,15 @@ async def test_revoke_session(db_session, eater):
     token = await auth.create_session(db_session, eater, "dev-A")
     await auth.revoke_session(db_session, token)
     assert await auth.resolve_session(db_session, token, "dev-A") is None
+
+
+async def test_local_password_change_revokes_earlier_sessions(db_session, eater):
+    token = await auth.create_session(db_session, eater, "dev-A")
+
+    await users.set_password(
+        db_session, actor_id=eater.id, user_id=eater.id, password="replacement123"
+    )
+
+    assert await auth.resolve_session(db_session, token, "dev-A") is None
+    assert await auth.authenticate(db_session, "ivan", "secret123") is None
+    assert await auth.authenticate(db_session, "ivan", "replacement123") is not None

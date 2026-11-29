@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
-    Day, DayHallMeal, MealKind, Request, RequestItem, User, UserMealDefault,
+    Day, DayHallMeal, MealKind, Request, RequestItem, User, UserMealDefault, UserRole,
 )
 from app.services import access, deadline
 
@@ -105,5 +105,5 @@ async def get_day_state(
         has_request=has_request,
         deadline_at=deadline_at,
         available=available,
-        editable=available and not locked,
+        editable=available and not locked and (bool(hall_ids) or user.role != UserRole.eater),
     )

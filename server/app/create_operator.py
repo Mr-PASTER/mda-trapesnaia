@@ -26,7 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
 from app.db.session import SessionLocal
-from app.models import User, UserRole
+from app.integrations.ldap import LdapUnavailable
+from app.models import AuthSource, User, UserRole
+from app.repositories import sessions as sessions_repo
+from app.services import ldap as ldap_service
 
 MIN_PASSWORD_LENGTH = 4
 
@@ -51,7 +54,7 @@ class InvalidInput(Exception):
 
 
 class NotOperator(Exception):
-    """Логин занят пользователем с ролью, отличной от оператора."""
+    """Логин занят учёткой, которая не является локальным оператором."""
 
 
 class PasswordResetRequired(Exception):
@@ -85,7 +88,7 @@ async def ensure_operator(
     ).scalar_one_or_none()
 
     if existing is not None:
-        if existing.role != UserRole.operator:
+        if existing.role != UserRole.operator or existing.auth_source != AuthSource.local:
             raise NotOperator(login)
         if not reset_password:
             raise PasswordResetRequired(login)
@@ -93,7 +96,11 @@ async def ensure_operator(
         existing.full_name = full_name
         existing.is_active = True
         await db.flush()
+        await sessions_repo.revoke_for_user(db, existing.id)
         return existing
+
+    if await ldap_service.login_exists(login):
+        raise InvalidInput("Логин уже занят в LDAP.")
 
     user = User(
         login=login,
@@ -188,10 +195,13 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     except NotOperator as exc:
         print(
-            f"Логин '{exc}' уже занят пользователем с другой ролью.",
+            f"Логин '{exc}' уже занят другой учётной записью.",
             file=sys.stderr,
         )
         return 4
+    except LdapUnavailable:
+        print("Не удалось проверить логин в LDAP. Попробуйте позже.", file=sys.stderr)
+        return 5
 
     print(f"Готово: оператор '{user.login}' ({user.full_name}).")
     return 0

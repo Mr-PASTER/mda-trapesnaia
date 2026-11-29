@@ -1,18 +1,23 @@
 import { useState } from "react";
 import { todayIso } from "../../lib/dates";
-import { useDailyReport, dailyExportUrl } from "../../api/reports";
+import { dailyExportUrl, runReportGeneration, useDailyReport } from "../../api/reports";
 import { ReportTable, type ReportHallRow } from "./ReportTable";
 import { downloadExport } from "./downloadExport";
-import { Spinner } from "../../components/ui/Spinner";
+import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Input } from "../../components/ui/Input";
 import { readReservePref, writeReservePref } from "../../lib/reportPrefs";
+import { ReportProgress } from "./ReportProgress";
 
 export function DailyReportPage() {
-  const [date, setDate] = useState(todayIso());
+  const [date, setDate] = useState(todayIso);
+  const [appliedDate, setAppliedDate] = useState(date);
   const [reserve, setReserve] = useState(readReservePref);
   const [downloadError, setDownloadError] = useState(false);
-  const { data, isLoading, isError } = useDailyReport(date);
+  const { query, reportKey, generation } = useDailyReport(appliedDate);
+  const { data, isFetching, isError } = query;
+  const busy = generation !== null || isFetching;
+  const hasChanges = date !== appliedDate;
 
   const rows: ReportHallRow[] = (data?.halls ?? []).map((h) => ({
     hallId: h.hall_id,
@@ -22,9 +27,19 @@ export function DailyReportPage() {
     reserveTotal: h.day_reserve_total,
   }));
 
-  function handleExport() {
+  function handleGenerate() {
+    if (!date || busy) return;
     setDownloadError(false);
-    downloadExport(dailyExportUrl(date, undefined, reserve)).catch(() => setDownloadError(true));
+    if (hasChanges) setAppliedDate(date);
+    else void query.refetch();
+  }
+
+  function handleExport() {
+    if (busy || hasChanges) return;
+    setDownloadError(false);
+    void runReportGeneration(reportKey, "excel", () =>
+      downloadExport(dailyExportUrl(appliedDate, undefined, reserve)),
+    ).catch(() => setDownloadError(true));
   }
 
   function toggleReserve(next: boolean) {
@@ -39,27 +54,31 @@ export function DailyReportPage() {
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <label className="text-sm">
           Дата
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <Input type="date" value={date} disabled={busy} onChange={(e) => setDate(e.target.value)} />
         </label>
         <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input type="checkbox" checked={reserve} onChange={(e) => toggleReserve(e.target.checked)}
+          <input type="checkbox" checked={reserve} disabled={busy} onChange={(e) => toggleReserve(e.target.checked)}
                  className="h-4 w-4 accent-accent" />
           С резервом
         </label>
-        <button
+        <Button type="button" onClick={handleGenerate} disabled={busy || !date}>
+          Сформировать
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          disabled={busy || hasChanges}
           onClick={handleExport}
-          className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm hover:bg-sunken"
         >
           Скачать Excel
-        </button>
+        </Button>
       </div>
 
       {downloadError && <p className="mb-4 text-sm font-medium text-accent">Не удалось скачать файл</p>}
-      {isLoading && <Spinner />}
-      {isError && <p className="text-sm font-medium text-accent">Не удалось загрузить отчёт</p>}
-      {data && rows.length === 0 && <EmptyState title="За выбранный день данных нет" />}
-      {rows.length > 0 && (
+      <ReportProgress generation={generation ?? (isFetching ? "table" : null)} />
+      {!hasChanges && isError && <p className="text-sm font-medium text-accent">Не удалось загрузить отчёт</p>}
+      {!hasChanges && data && rows.length === 0 && <EmptyState title="За выбранный день данных нет" />}
+      {!hasChanges && rows.length > 0 && (
         <ReportTable rows={rows} grandTotal={data!.grand_total} grandReserveTotal={data!.grand_reserve_total} />
       )}
     </div>

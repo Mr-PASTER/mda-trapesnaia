@@ -11,7 +11,7 @@ import {
 } from "../../api/operator";
 import { ApiError } from "../../api/client";
 import { MEAL_LABEL, MEAL_ORDER, type MealKind } from "../../lib/mealKind";
-import { Table, Td, Th } from "../../components/ui/Table";
+import { ResponsiveRow, ResponsiveTd, Table, TableActions, Th } from "../../components/ui/Table";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Badge } from "../../components/ui/Badge";
@@ -80,8 +80,8 @@ export function RulesPage() {
       )}
 
       {rules && rules.length > 0 && (
-        <Table>
-          <thead>
+        <Table responsive>
+          <thead className="hidden lg:table-header-group">
             <tr>
               <Th>Тип</Th>
               <Th>Что выключает</Th>
@@ -91,14 +91,14 @@ export function RulesPage() {
               <Th className="text-right">Действия</Th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="block lg:table-row-group">
             {rules.map((rule) => (
-              <tr key={rule.id}>
-                <Td>
+              <ResponsiveRow key={rule.id} summary={<><span className="block font-medium">{KIND_LABEL[rule.kind]}</span><span className="block text-xs text-muted">{rule.meal_kinds.map((kind) => MEAL_LABEL[kind]).join(", ") || "—"}</span></>}>
+                <ResponsiveTd label="Тип">
                   <Badge tone={rule.kind === "recurring" ? "muted" : "accent"}>{KIND_LABEL[rule.kind]}</Badge>
-                </Td>
-                <Td>{rule.meal_kinds.map((kind) => MEAL_LABEL[kind]).join(", ") || "—"}</Td>
-                <Td>
+                </ResponsiveTd>
+                <ResponsiveTd label="Что выключает">{rule.meal_kinds.map((kind) => MEAL_LABEL[kind]).join(", ") || "—"}</ResponsiveTd>
+                <ResponsiveTd label="Дни">
                   {rule.kind === "recurring"
                     ? rule.weekdays.length > 0
                       ? weekdayLabel(rule.weekdays)
@@ -106,11 +106,11 @@ export function RulesPage() {
                     : rule.dates.length > 0
                       ? rule.dates.map(formatDate).join(", ")
                       : "—"}
-                </Td>
-                <Td>{rule.hall_ids.length > 0 ? rule.hall_ids.map(hallName).join(", ") : "—"}</Td>
-                <Td>{rule.is_active ? <Badge>активно</Badge> : <Badge tone="accent">выключено</Badge>}</Td>
-                <Td className="text-right">
-                  <div className="flex flex-wrap justify-end gap-2">
+                </ResponsiveTd>
+                <ResponsiveTd label="Залы">{rule.hall_ids.length > 0 ? rule.hall_ids.map(hallName).join(", ") : "—"}</ResponsiveTd>
+                <ResponsiveTd label="Статус">{rule.is_active ? <Badge>активно</Badge> : <Badge tone="accent">выключено</Badge>}</ResponsiveTd>
+                <ResponsiveTd className="text-right">
+                  <TableActions>
                     <Button variant="ghost" onClick={() => setEditing(rule)}>
                       Изменить
                     </Button>
@@ -142,9 +142,9 @@ export function RulesPage() {
                         Включить
                       </Button>
                     )}
-                  </div>
-                </Td>
-              </tr>
+                  </TableActions>
+                </ResponsiveTd>
+              </ResponsiveRow>
             ))}
           </tbody>
         </Table>

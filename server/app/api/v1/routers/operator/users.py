@@ -34,10 +34,14 @@ async def _to_out(db: AsyncSession, user: User) -> OperatorUserOut:
 async def list_users(role: UserRole | None = None, hall_id: uuid.UUID | None = None,
                      only_active: bool = False, db: AsyncSession = Depends(get_db),
                      _: User = Depends(_guard)):
-    result = []
-    for u in await users.list_users(db, role=role, hall_id=hall_id, only_active=only_active):
-        result.append(await _to_out(db, u))
-    return result
+    selected = await users.list_users(db, role=role, hall_id=hall_id, only_active=only_active)
+    memberships = await users_repo.halls_by_user(db, [user.id for user in selected])
+    return [
+        OperatorUserOut.model_validate(user).model_copy(
+            update={"hall_ids": sorted(memberships.get(user.id, set()))},
+        )
+        for user in selected
+    ]
 
 
 @router.post("/ldap-sync", response_model=LdapSyncOut)
@@ -51,6 +55,9 @@ async def sync_ldap_users(db: AsyncSession = Depends(get_db),
     except ldap_sync.SyncFilterMissing:
         await db.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="ldap_sync_filter_missing")
+    except ldap_sync.SyncEmptyResult:
+        await db.rollback()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="ldap_sync_empty")
     except LdapUnavailable:
         await db.rollback()
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="ldap_unavailable")
@@ -72,6 +79,8 @@ async def create_user(payload: OperatorUserCreate, db: AsyncSession = Depends(ge
         )
     except users.LoginAlreadyExists:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="login_exists")
+    except LdapUnavailable:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="ldap_unavailable")
     except users.InvalidHalls as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=f"invalid_halls: {e}")
     except users.DefaultMealTypeInvalid:
@@ -134,4 +143,19 @@ async def delete_user(user_id: uuid.UUID, hard: bool = False,
             await users.deactivate_user(db, actor_id=actor.id, user_id=user_id)
     except LookupError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user_not_found")
+    await db.commit()
+
+
+@router.post("/{user_id}/restore", status_code=status.HTTP_204_NO_CONTENT)
+async def restore_user(
+    user_id: uuid.UUID, db: AsyncSession = Depends(get_db), actor: User = Depends(_guard)
+):
+    try:
+        await users.restore_ldap_user(db, actor_id=actor.id, user_id=user_id)
+    except LookupError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user_not_found")
+    except users.LdapRestoreNotAllowed:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="ldap_restore_identity_mismatch")
+    except LdapUnavailable:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="ldap_unavailable")
     await db.commit()

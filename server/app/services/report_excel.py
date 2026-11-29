@@ -80,7 +80,9 @@ def _put_total_row(
     show_reserve: bool,
     last_col: int,
 ) -> None:
-    ws.cell(row=row, column=1, value=label).font = _BOLD
+    cell = ws.cell(row=row, column=1, value=label)
+    cell.data_type = "s"
+    cell.font = _BOLD
     col = 2
     for meal in MealKind:
         per_type, total = _values(counts, hall_ids, meal, type_ids, reserve=False)
@@ -105,7 +107,7 @@ def _write_hall_row(
     type_ids: list[UUID],
     show_reserve: bool,
 ) -> None:
-    ws.cell(row=row, column=1, value=label)
+    ws.cell(row=row, column=1, value=label).data_type = "s"
     col = 2
     for meal in MealKind:
         per_type, total = _values(counts, [hall_id], meal, type_ids, reserve=False)
@@ -153,7 +155,7 @@ def daily_report_to_xlsx(
         if show_reserve:
             headers.append("Рез.")
         for header in headers:
-            ws.cell(row=4, column=col, value=header)
+            ws.cell(row=4, column=col, value=header).data_type = "s"
             col += 1
         ws.cell(row=3, column=start, value=MEAL_LABELS[meal])
         ws.merge_cells(start_row=3, start_column=start, end_row=3, end_column=col - 1)
@@ -266,17 +268,21 @@ def period_report_to_xlsx(
         row += 1
     else:
         for group in groups:
-            ws.cell(row=row, column=1, value=group.name).font = _BOLD
+            cell = ws.cell(row=row, column=1, value=group.name)
+            cell.data_type = "s"
+            cell.font = _BOLD
             write_values(row, group.hall_ids, type_ids)
             _paint_total_row(ws, row, last_col)
             row += 1
             for type_id, name in data.types:
-                ws.cell(row=row, column=1, value=name)
+                ws.cell(row=row, column=1, value=name).data_type = "s"
                 write_values(row, group.hall_ids, [type_id])
                 row += 1
         for total in totals:
             hall_ids = all_halls if total.all_halls else total.hall_ids
-            ws.cell(row=row, column=1, value=total.name).font = _BOLD
+            cell = ws.cell(row=row, column=1, value=total.name)
+            cell.data_type = "s"
+            cell.font = _BOLD
             write_values(row, hall_ids, type_ids)
             _paint_total_row(ws, row, last_col)
             row += 1

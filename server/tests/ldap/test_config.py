@@ -193,3 +193,11 @@ def test_import_filter_falls_back_to_user_filter() -> None:
 
 def test_import_filter_is_empty_without_filters() -> None:
     assert make_settings().import_filter() == ""
+
+
+@pytest.mark.parametrize("placeholder", ["{login}", "%uid"])
+def test_import_filter_expands_login_placeholder_and_keeps_group(placeholder):
+    group = "(memberOf=cn=students,ou=groups,dc=example,dc=org)"
+    settings = make_settings(sync_filter=f"(&{group}(uid={placeholder}))")
+
+    assert settings.import_filter() == f"(&{group}(uid=*))"

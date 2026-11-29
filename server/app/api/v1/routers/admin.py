@@ -9,6 +9,7 @@ from app.api.deps import require_roles
 from app.db.session import get_db
 from app.models import User, UserRole
 from app.repositories import users as users_repo
+from app.schemas.bulk_user import BulkUserRequest, BulkUserResult
 from app.schemas.request import (
     AdminDayOut,
     AdminUserOut,
@@ -18,7 +19,7 @@ from app.schemas.request import (
     DefaultsUpdate,
     MealStateOut,
 )
-from app.services import access, day_view, defaults, requests
+from app.services import access, bulk_users, day_view, defaults, requests
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 _guard = require_roles(UserRole.admin, UserRole.operator)
@@ -63,17 +64,49 @@ async def list_users(
     if hall_id is not None:
         await _assert_hall_access(db, actor, hall_id)
     users = await users_repo.list_all(
-        db, role=UserRole.eater, hall_id=hall_id, only_active=True
+        db, role=UserRole.eater, hall_id=hall_id, only_active=True,
+        within_halls_of=actor.id if actor.role == UserRole.admin else None,
     )
-    if hall_id is None and actor.role == UserRole.admin:
-        allowed = await access.hall_ids_of(db, actor.id)
-        users = [u for u in users if await users_repo.hall_ids_of(db, u.id) & allowed]
+    memberships = await users_repo.halls_by_user(db, [actor.id, *(user.id for user in users)])
     out = []
     for u in users:
         o = AdminUserOut.model_validate(u)
-        o.hall_ids = sorted(await users_repo.hall_ids_of(db, u.id))
+        hall_ids = memberships.get(u.id, set())
+        if actor.role == UserRole.admin:
+            hall_ids = hall_ids & memberships.get(actor.id, set())
+        o.hall_ids = sorted(hall_ids)
         out.append(o)
     return out
+
+
+async def _bulk_settings(
+    db: AsyncSession, actor: User, payload: BulkUserRequest, *, apply: bool,
+) -> BulkUserResult:
+    try:
+        result = await bulk_users.apply_or_preview(
+            db, actor_id=actor.id, payload=payload, apply=apply,
+        )
+    except access.AccessDenied:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="forbidden")
+    if result.applied:
+        await db.commit()
+    else:
+        await db.rollback()
+    return result
+
+
+@router.post("/users/bulk-settings", response_model=BulkUserResult)
+async def preview_bulk_settings(
+    payload: BulkUserRequest, db: AsyncSession = Depends(get_db), actor: User = Depends(_guard),
+) -> BulkUserResult:
+    return await _bulk_settings(db, actor, payload, apply=False)
+
+
+@router.put("/users/bulk-settings", response_model=BulkUserResult)
+async def apply_bulk_settings(
+    payload: BulkUserRequest, db: AsyncSession = Depends(get_db), actor: User = Depends(_guard),
+) -> BulkUserResult:
+    return await _bulk_settings(db, actor, payload, apply=True)
 
 
 @router.get("/requests", response_model=list[AdminDayOut])
@@ -185,8 +218,8 @@ async def update_user_defaults(
     target = await users_repo.get_by_id(db, user_id)
     if target is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user_not_found")
-    await access.ensure_can_edit_user(db, actor=actor, target=target)
     try:
+        await access.ensure_can_edit_user(db, actor=actor, target=target)
         await defaults.update_defaults(
             db,
             actor_id=actor.id,

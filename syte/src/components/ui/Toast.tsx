@@ -17,9 +17,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2">
+      <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col items-center gap-2">
         {items.map((t) => (
-          <div key={t.id} className="rounded-xl bg-ink px-4 py-2 text-sm text-paper shadow-lg">
+          <div key={t.id} className="max-w-full rounded-xl bg-ink px-4 py-2 text-center text-sm text-paper shadow-lg [overflow-wrap:anywhere]">
             {t.text}
           </div>
         ))}

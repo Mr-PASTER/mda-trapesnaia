@@ -26,7 +26,7 @@ async def halls(db_session):
     return {"a": hall_a, "b": hall_b}
 
 
-async def test_creates_eater_in_first_active_hall(db_session, halls):
+async def test_creates_eater_without_hall_even_if_halls_exist(db_session, halls):
     result = await ldap_users.upsert_ldap_user(db_session, identity())
 
     user = result.user
@@ -37,7 +37,7 @@ async def test_creates_eater_in_first_active_hall(db_session, halls):
     assert user.password_hash is None
     assert user.ldap_uid == "uid-1"
     assert user.is_active is True
-    assert await users_repo.hall_ids_of(db_session, user.id) == {halls["a"].id}
+    assert await users_repo.hall_ids_of(db_session, user.id) == set()
 
 
 async def test_updates_name_and_dn_on_second_login(db_session, halls):
@@ -98,7 +98,7 @@ async def test_local_login_is_never_taken_over(db_session, halls):
     assert local.ldap_uid is None
 
 
-async def test_ldap_user_found_by_login_gets_uid(db_session, halls):
+async def test_ldap_user_without_uid_is_not_rebound_by_login(db_session, halls):
     orphan = User(
         login="ivan",
         password_hash=None,
@@ -111,16 +111,28 @@ async def test_ldap_user_found_by_login_gets_uid(db_session, halls):
 
     result = await ldap_users.upsert_ldap_user(db_session, identity())
 
-    assert result.user.id == orphan.id
-    assert result.user.ldap_uid == "uid-1"
+    assert result.user is None
+    assert result.skipped == "login_taken"
+    assert orphan.ldap_uid is None
 
 
-async def test_no_active_hall_is_an_error(db_session):
+async def test_login_cannot_rebind_existing_ldap_account(db_session, halls):
+    first = await ldap_users.upsert_ldap_user(db_session, identity())
+
+    result = await ldap_users.upsert_ldap_user(db_session, identity(uid="uid-2"))
+
+    assert result.user is None
+    assert result.skipped == "login_taken"
+    assert first.user.ldap_uid == "uid-1"
+
+
+async def test_creates_user_even_when_no_active_halls_exist(db_session):
     db_session.add(Hall(name="Закрытый", is_active=False))
     await db_session.commit()
 
-    with pytest.raises(ldap_users.NoHallAvailable):
-        await ldap_users.upsert_ldap_user(db_session, identity())
+    result = await ldap_users.upsert_ldap_user(db_session, identity())
+    assert result.created
+    assert await users_repo.hall_ids_of(db_session, result.user.id) == set()
 
 
 async def test_password_change_is_rejected_for_ldap_user(db_session, halls):

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Table, Td, Th } from "../../components/ui/Table";
+import { ResponsiveRow, ResponsiveTd, Table, TableActions, Th } from "../../components/ui/Table";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Badge } from "../../components/ui/Badge";
@@ -28,7 +28,7 @@ export function HallsPage() {
       <h1 className="mb-4 text-xl font-semibold">Залы</h1>
 
       <div className="mb-4 flex gap-2">
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Название зала" />
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Название зала" className="min-w-0" />
         <Button
           onClick={async () => {
             try {
@@ -47,65 +47,67 @@ export function HallsPage() {
 
       {isLoading && <Spinner />}
       {data && (
-        <Table>
-          <thead>
+        <Table responsive>
+          <thead className="hidden lg:table-header-group">
             <tr>
               <Th>Название</Th>
               <Th>Статус</Th>
               <Th className="text-right">Действия</Th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="block lg:table-row-group">
             {data.map((hall) => (
-              <tr key={hall.id}>
-                <Td>
+              <ResponsiveRow key={hall.id} summary={<><span className="block font-medium">{hall.name}</span><span className="block text-xs text-muted">{hall.is_active ? "активен" : "выключен"}</span></>}>
+                <ResponsiveTd label="Название">
                   {editing?.id === hall.id ? (
                     <Input value={editing.name} onChange={(e) => setEditing({ id: hall.id, name: e.target.value })} />
                   ) : (
                     hall.name
                   )}
-                </Td>
-                <Td>{hall.is_active ? <Badge>активен</Badge> : <Badge tone="accent">выключен</Badge>}</Td>
-                <Td className="text-right">
-                  {editing?.id === hall.id ? (
-                    <Button
-                      variant="ghost"
-                      onClick={async () => {
-                        try {
-                          await update.mutateAsync({ id: hall.id, name: editing.name.trim() });
-                          setEditing(null);
-                          toast("Сохранено");
-                        } catch (err) {
-                          report(err);
-                        }
-                      }}
-                    >
-                      Сохранить
-                    </Button>
-                  ) : (
-                    <div className="flex justify-end gap-2">
-                      <Button variant="ghost" onClick={() => setEditing({ id: hall.id, name: hall.name })}>
-                        Переименовать
+                </ResponsiveTd>
+                <ResponsiveTd label="Статус">{hall.is_active ? <Badge>активен</Badge> : <Badge tone="accent">выключен</Badge>}</ResponsiveTd>
+                <ResponsiveTd className="text-right">
+                  <TableActions>
+                    {editing?.id === hall.id ? (
+                      <Button
+                        variant="ghost"
+                        onClick={async () => {
+                          try {
+                            await update.mutateAsync({ id: hall.id, name: editing.name.trim() });
+                            setEditing(null);
+                            toast("Сохранено");
+                          } catch (err) {
+                            report(err);
+                          }
+                        }}
+                      >
+                        Сохранить
                       </Button>
-                      {hall.is_active && (
-                        <Button
-                          variant="danger"
-                          onClick={async () => {
-                            try {
-                              await remove.mutateAsync(hall.id);
-                              toast("Зал выключен");
-                            } catch (err) {
-                              report(err);
-                            }
-                          }}
-                        >
-                          Выключить
+                    ) : (
+                      <>
+                        <Button variant="ghost" onClick={() => setEditing({ id: hall.id, name: hall.name })}>
+                          Переименовать
                         </Button>
-                      )}
-                    </div>
-                  )}
-                </Td>
-              </tr>
+                        {hall.is_active && (
+                          <Button
+                            variant="danger"
+                            onClick={async () => {
+                              try {
+                                await remove.mutateAsync(hall.id);
+                                toast("Зал выключен");
+                              } catch (err) {
+                                report(err);
+                              }
+                            }}
+                          >
+                            Выключить
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </TableActions>
+                </ResponsiveTd>
+              </ResponsiveRow>
             ))}
           </tbody>
         </Table>

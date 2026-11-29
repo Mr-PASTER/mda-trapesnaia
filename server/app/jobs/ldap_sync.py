@@ -15,8 +15,7 @@ async def run_ldap_sync() -> None:
             logger.error("LDAP-синк не выполнен: %s", exc)
             await db.rollback()
             return
-        except LdapUnavailable as exc:
-            logger.warning("LDAP-синк пропущен, каталог недоступен: %s", exc)
+        except LdapUnavailable:
             await db.rollback()
             return
         await db.commit()

@@ -5,16 +5,11 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.ldap import LdapIdentity
-from app.models import AuthSource, User, UserHall, UserRole
-from app.repositories import halls as halls_repo
+from app.integrations.ldap import LdapIdentity, LdapUnavailable
+from app.models import AuthSource, User, UserRole
 from app.repositories import users as users_repo
 
 logger = logging.getLogger(__name__)
-
-
-class NoHallAvailable(RuntimeError):
-    """Активных залов нет — нового питающегося создать нельзя."""
 
 
 @dataclass
@@ -24,21 +19,25 @@ class UpsertResult:
     skipped: str | None = None  # "inactive" | "login_taken"
 
 
+def validate_identity(identity: LdapIdentity) -> None:
+    login = identity.login.strip().lower()
+    if not login or len(login) > 100 or not identity.uid.strip() or len(identity.uid) > 128:
+        raise LdapUnavailable("LDAP вернул логин или идентификатор недопустимой длины")
+
+
 async def upsert_ldap_user(
     db: AsyncSession, identity: LdapIdentity, *, source: str = "login"
 ) -> UpsertResult:
     """Создаёт или обновляет локальную запись по данным каталога.
 
     ``skipped == "inactive"`` — запись отключена оператором, обратно не включаем.
-    ``skipped == "login_taken"`` — логин занят локальной учёткой.
+    ``skipped == "login_taken"`` — логин занят другой учёткой.
     """
+    validate_identity(identity)
     login = identity.login.strip().lower()
-    uid = identity.uid[:128]
+    uid = identity.uid
     dn = identity.dn[:512]
     full_name = (identity.full_name or login).strip()[:255] or login
-    if not login:
-        return UpsertResult(user=None, skipped="login_taken")
-
     user = await users_repo.get_by_ldap_uid(db, uid)
     if user is not None:
         if not user.is_active:
@@ -63,23 +62,10 @@ async def upsert_ldap_user(
 
     existing = await users_repo.get_by_login(db, login)
     if existing is not None:
-        if existing.auth_source == AuthSource.local:
-            logger.warning(
-                "LDAP(%s): логин %s занят локальной учёткой — пропуск", source, login
-            )
-            return UpsertResult(user=None, skipped="login_taken")
-        if not existing.is_active:
-            logger.info("LDAP(%s): %s отключён локально — пропуск", source, login)
-            return UpsertResult(user=None, skipped="inactive")
-        existing.ldap_uid = uid
-        existing.ldap_dn = dn
-        existing.full_name = full_name
-        await db.flush()
-        return UpsertResult(user=existing)
-
-    hall = await halls_repo.first_active(db)
-    if hall is None:
-        raise NoHallAvailable(login)
+        logger.warning(
+            "LDAP(%s): логин %s занят другой учёткой — пропуск", source, login
+        )
+        return UpsertResult(user=None, skipped="login_taken")
 
     user = User(
         login=login,
@@ -93,7 +79,4 @@ async def upsert_ldap_user(
     )
     db.add(user)
     await db.flush()
-    db.add(UserHall(user_id=user.id, hall_id=hall.id))
-    await db.flush()
-    logger.info("LDAP(%s): создан %s (%s)", source, login, hall.name)
     return UpsertResult(user=user, created=True)

@@ -1,6 +1,7 @@
 import datetime as dt
 
 import pytest
+from sqlalchemy import delete
 
 from app.core.security import hash_password
 from app.models import (
@@ -118,3 +119,18 @@ async def test_calendar_range_validation(client, eater_headers):
     )
     assert r.status_code == 400
     assert r.json()["detail"] == "range_too_large"
+
+
+async def test_eater_without_hall_cannot_edit_or_submit(client, eater_headers, db_session):
+    await db_session.execute(delete(UserHall))
+    await db_session.commit()
+    day = (dt.date.today() + dt.timedelta(days=DAY_OFFSET)).isoformat()
+
+    calendar = await client.get(f"/api/v1/me/calendar?from={day}&to={day}", headers=eater_headers)
+    assert calendar.status_code == 200
+    assert not calendar.json()[0]["editable"]
+    response = await client.put(
+        f"/api/v1/me/days/{day}", headers=eater_headers, json={"meals": {"breakfast": True}},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "day_not_available"

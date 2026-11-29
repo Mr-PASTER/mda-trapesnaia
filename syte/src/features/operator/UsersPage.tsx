@@ -5,6 +5,7 @@ import {
   useHalls,
   useMealTypesAll,
   useOperatorUsers,
+  useRestoreUser,
   useSetUserHalls,
   useSetUserPassword,
   useSyncLdapUsers,
@@ -14,7 +15,7 @@ import {
   type OperatorUser,
 } from "../../api/operator";
 import { ApiError } from "../../api/client";
-import { Table, Td, Th } from "../../components/ui/Table";
+import { ResponsiveRow, ResponsiveTd, Table, TableActions, Th } from "../../components/ui/Table";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Badge } from "../../components/ui/Badge";
@@ -22,6 +23,7 @@ import { Select } from "../../components/ui/Select";
 import { Spinner } from "../../components/ui/Spinner";
 import { Modal } from "../../components/ui/Modal";
 import { useToast } from "../../components/ui/Toast";
+import { UserDirectory } from "../people/UserDirectory";
 
 type Role = OperatorUser["role"];
 
@@ -33,7 +35,7 @@ const ROLE_LABELS: Record<Role, string> = {
 };
 
 const ROLE_HINTS: Record<Role, string> = {
-  eater: "нужен ровно один зал",
+  eater: "можно оставить без зала или назначить один",
   admin: "нужен минимум один зал",
   accountant: "залы не нужны",
   operator: "залы не нужны",
@@ -71,7 +73,7 @@ function validationMessage(detail: unknown): string | null {
 }
 
 function hallsValid(role: Role, count: number): boolean {
-  if (role === "eater") return count === 1;
+  if (role === "eater") return count <= 1;
   if (role === "admin") return count >= 1;
   return count === 0;
 }
@@ -86,6 +88,14 @@ function reportError(err: unknown, toast: (text: string) => void) {
     }
     if (err.status === 409 && detail.includes("login_exists")) {
       toast("Такой логин уже занят");
+      return;
+    }
+    if (err.detail === "ldap_restore_identity_mismatch") {
+      toast("Не удалось подтвердить прежнюю учётную запись в LDAP");
+      return;
+    }
+    if (err.status === 503 && err.detail === "ldap_unavailable") {
+      toast("Не удалось проверить логин в LDAP. Попробуйте позже");
       return;
     }
     if (err.status === 400 && detail.includes("invalid_halls")) {
@@ -177,6 +187,7 @@ export function UsersPage() {
   const { data: halls } = useHalls();
   const { data: mealTypes } = useMealTypesAll();
   const remove = useDeleteUser();
+  const restore = useRestoreUser();
   const syncLdap = useSyncLdapUsers();
 
   async function onSyncLdap() {
@@ -187,7 +198,9 @@ export function UsersPage() {
           `отключено ${result.deactivated}, пропущено ${result.skipped}`,
       );
     } catch (err) {
-      if (err instanceof ApiError && err.status === 503) {
+      if (err instanceof ApiError && err.detail === "ldap_sync_empty") {
+        toast("Фильтр LDAP вернул 0 пользователей. Список не изменён");
+      } else if (err instanceof ApiError && err.status === 503) {
         toast("Каталог недоступен, попробуйте позже");
       } else if (err instanceof ApiError && err.detail === "ldap_sync_filter_missing") {
         toast("Не задан фильтр импорта (LDAP_SYNC_FILTER)");
@@ -221,38 +234,54 @@ export function UsersPage() {
       {isLoading && <Spinner />}
 
       {users && (
-        <Table>
-          <thead>
+        <UserDirectory users={users} halls={halls ?? []}
+          availableHalls={halls?.filter((hall) => hall.is_active) ?? []}
+          mealTypes={mealTypes ?? []}
+          availableMealTypes={mealTypes?.filter((type) => type.is_active) ?? []}
+          mode="operator" renderUsers={(visible) => (
+        <Table responsive>
+          <thead className="hidden lg:table-header-group">
             <tr>
               <Th>Логин</Th>
               <Th>ФИО</Th>
               <Th>Роль</Th>
               <Th>Залы</Th>
               <Th>Статус</Th>
-              <Th className="text-right">Действия</Th>
+              <Th className="text-right lg:w-[44%]">Действия</Th>
             </tr>
           </thead>
-          <tbody>
-            {users.map((user) => (
-              <tr key={user.id}>
-                <Td>
+          <tbody className="block lg:table-row-group">
+            {visible.map((user) => (
+              <ResponsiveRow key={user.id} summary={<><span className="block font-medium">{user.full_name}</span><span className="block text-xs text-muted">{user.login} · {user.is_active ? "активен" : "выключен"}</span></>}>
+                <ResponsiveTd label="Логин">
                   <span className="flex items-center gap-2">
                     {user.login}
                     <Badge tone={user.auth_source === "ldap" ? "accent" : "muted"}>
                       {user.auth_source === "ldap" ? "LDAP" : "локальный"}
                     </Badge>
                   </span>
-                </Td>
-                <Td>{user.full_name}</Td>
-                <Td>
-                  <Badge tone={user.role === "eater" ? "muted" : "accent"}>{ROLE_LABELS[user.role]}</Badge>
-                </Td>
-                <Td>
-                  {user.hall_ids.length > 0 ? user.hall_ids.map((id) => hallName(id)).join(", ") : "—"}
-                </Td>
-                <Td>{user.is_active ? <Badge>активен</Badge> : <Badge tone="accent">выключен</Badge>}</Td>
-                <Td className="text-right">
-                  <div className="flex flex-wrap justify-end gap-2">
+                </ResponsiveTd>
+                <ResponsiveTd label="ФИО">{user.full_name}</ResponsiveTd>
+                <ResponsiveTd label="Роль">
+                  <Badge tone={user.role === "eater" ? "muted" : "accent"}>
+                    {ROLE_LABELS[user.role]}
+                  </Badge>
+                </ResponsiveTd>
+                <ResponsiveTd label="Залы">
+                  {user.hall_ids.length > 0 ? user.hall_ids.map((id, index) => (
+                    <span key={id}>
+                      {index > 0 && ", "}
+                      <span className="lg:whitespace-nowrap">{hallName(id)}</span>
+                    </span>
+                  )) : "—"}
+                </ResponsiveTd>
+                <ResponsiveTd label="Статус">
+                  <Badge tone={user.is_active ? "muted" : "accent"}>
+                    {user.is_active ? "активен" : "выключен"}
+                  </Badge>
+                </ResponsiveTd>
+                <ResponsiveTd className="text-right">
+                  <TableActions wrapInPairs>
                     <Button variant="ghost" onClick={() => setEditing(user)}>
                       Изменить
                     </Button>
@@ -279,6 +308,22 @@ export function UsersPage() {
                         Удалить
                       </Button>
                     )}
+                    {!user.is_active && user.auth_source === "ldap" && (
+                      <Button
+                        variant="ghost"
+                        disabled={restore.isPending}
+                        onClick={async () => {
+                          try {
+                            await restore.mutateAsync(user.id);
+                            toast("Пользователь снова активен");
+                          } catch (err) {
+                            reportError(err, toast);
+                          }
+                        }}
+                      >
+                        Вернуть
+                      </Button>
+                    )}
                     <Button
                       variant="danger"
                       onClick={async () => {
@@ -293,15 +338,16 @@ export function UsersPage() {
                     >
                       Удалить навсегда
                     </Button>
-                  </div>
-                </Td>
-              </tr>
+                  </TableActions>
+                </ResponsiveTd>
+              </ResponsiveRow>
             ))}
           </tbody>
         </Table>
+          )} />
       )}
 
-      {creating && <CreateUserModal halls={halls} mealTypes={mealTypes} onClose={() => setCreating(false)} />}
+      {creating && <CreateUserModal mealTypes={mealTypes} onClose={() => setCreating(false)} />}
       {editing && <EditUserModal user={editing} mealTypes={mealTypes} onClose={() => setEditing(null)} />}
       {hallsFor && <HallsModal user={hallsFor} halls={halls} onClose={() => setHallsFor(null)} />}
       {passwordFor && <PasswordModal user={passwordFor} onClose={() => setPasswordFor(null)} />}
@@ -310,11 +356,9 @@ export function UsersPage() {
 }
 
 function CreateUserModal({
-  halls,
   mealTypes,
   onClose,
 }: {
-  halls: Hall[] | undefined;
   mealTypes: MealTypeRow[] | undefined;
   onClose: () => void;
 }) {
@@ -324,17 +368,12 @@ function CreateUserModal({
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<Role>("eater");
-  const [hallIds, setHallIds] = useState<string[]>([]);
   const [mealTypeId, setMealTypeId] = useState("");
-
-  const toggleHall = (id: string) =>
-    setHallIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   const canSave = Boolean(
     login.trim() &&
       password.length >= MIN_PASSWORD_LENGTH &&
-      fullName.trim() &&
-      hallsValid(role, hallIds.length),
+      fullName.trim(),
   );
 
   return (
@@ -356,12 +395,7 @@ function CreateUserModal({
           Роль
           <RoleSelect value={role} onChange={setRole} />
         </label>
-        <div className="flex flex-col gap-1 text-sm">
-          <span>
-            Залы <span className="text-muted">— {ROLE_HINTS[role]}</span>
-          </span>
-          <HallCheckboxes halls={halls} selected={hallIds} onToggle={toggleHall} />
-        </div>
+        <p className="text-xs text-muted">Новый пользователь будет добавлен без зала.</p>
         <label className="flex flex-col gap-1 text-sm">
           Тип питания по умолчанию (необязательно)
           <MealTypeSelect mealTypes={mealTypes} value={mealTypeId} onChange={setMealTypeId} />
@@ -379,7 +413,6 @@ function CreateUserModal({
                   password,
                   full_name: fullName.trim(),
                   role,
-                  hall_ids: hallIds,
                   default_meal_type_id: mealTypeId || null,
                 });
                 toast("Пользователь добавлен");

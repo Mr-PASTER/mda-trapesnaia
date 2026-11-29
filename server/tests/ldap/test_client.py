@@ -349,16 +349,14 @@ async def test_search_requests_configured_attributes() -> None:
     assert size_limit == 2
 
 
-async def test_missing_id_attribute_falls_back_to_dn() -> None:
+async def test_missing_id_attribute_cannot_be_replaced_with_dn() -> None:
     settings = make_settings()
     connector = FakeConnector(
         settings,
         entries=[DirectoryEntry(dn=USER_DN, attributes={"cn": "Иванов Иван"})],
     )
-    result = await build(connector).authenticate("ivanov", USER_PASSWORD)
-
-    assert result is not None
-    assert result.uid == USER_DN
+    with pytest.raises(LdapUnavailable, match="entryUUID"):
+        await build(connector).authenticate("ivanov", USER_PASSWORD)
 
 
 async def test_missing_name_attribute_falls_back_to_login() -> None:
@@ -403,6 +401,7 @@ class _FakeLdap3Backend:
     def __init__(self, result: dict[str, Any], entries: list[_FakeLdap3Entry]) -> None:
         self.result = result
         self.entries = entries
+        self.response: list[dict[str, Any]] = []
         self.search_kwargs: dict[str, Any] | None = None
 
     def search(self, **kwargs: Any) -> bool:
@@ -440,18 +439,44 @@ def test_ldap3_search_error_raises_unavailable() -> None:
         adapter.search(BASE_DN, "(uid=ivanov)", ["cn", "entryUUID"])
 
 
-def test_ldap3_size_limit_exceeded_still_returns_entries() -> None:
+def test_ldap3_size_limit_exceeded_rejects_partial_snapshot() -> None:
     adapter, backend = make_ldap3_adapter(
         RESULT_SIZE_LIMIT_EXCEEDED,
         [_FakeLdap3Entry(), _FakeLdap3Entry()],
     )
 
-    entries = adapter.search(BASE_DN, "(uid=ivanov)", ["cn", "entryUUID"])
+    with pytest.raises(LdapUnavailable):
+        adapter.search(BASE_DN, "(uid=ivanov)", ["cn", "entryUUID"], size_limit=0)
 
-    assert len(entries) == 2
     assert backend.search_kwargs is not None
-    assert backend.search_kwargs["size_limit"] == 2
-    assert backend.search_kwargs["attributes"] == ["cn", "entryUUID"]
+    assert backend.search_kwargs["size_limit"] == 0
+
+
+def test_ldap3_search_reference_rejects_partial_snapshot() -> None:
+    adapter, backend = make_ldap3_adapter(RESULT_SUCCESS, [_FakeLdap3Entry()])
+    backend.response = [{"type": "searchResRef"}]
+
+    with pytest.raises(LdapUnavailable):
+        adapter.search(BASE_DN, "(uid=ivanov)", ["cn"], size_limit=0)
+
+
+async def test_login_reservation_uses_service_bind_without_user_filter() -> None:
+    settings = make_settings(login_filter="(uid=%uid)", user_filter="(cn=example)")
+    connector = FakeConnector(settings, entries=[make_entry()])
+
+    assert await build(connector).login_exists("ivanov")
+    assert connector.bind_calls == [(BIND_DN, BIND_PASSWORD)]
+    assert "(cn=example)" not in connector.search_calls[0][1]
+
+
+async def test_restore_lookup_compares_uid_without_user_bind() -> None:
+    settings = make_settings()
+    connector = FakeConnector(settings, entries=[make_entry()])
+    authenticator = build(connector)
+
+    assert await authenticator.matches_identity("ivanov", "uid-1")
+    assert not await authenticator.matches_identity("ivanov", "another-uid")
+    assert connector.bind_calls == [(BIND_DN, BIND_PASSWORD)] * 2
 
 
 def test_connect_accepts_none_from_open(monkeypatch) -> None:

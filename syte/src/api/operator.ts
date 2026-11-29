@@ -7,10 +7,11 @@ export type MealTypeRow = components["schemas"]["MealTypeOut"];
 export type OperatorUser = components["schemas"]["OperatorUserOut"];
 
 // --- Залы ---
-export const useHalls = (onlyActive = false) =>
+export const useHalls = (onlyActive = false, enabled = true) =>
   useQuery({
     queryKey: ["op", "halls", onlyActive],
     queryFn: () => apiFetch<Hall[]>(`/operator/halls?only_active=${onlyActive}`),
+    enabled,
   });
 
 export const useCreateHall = () => {
@@ -138,6 +139,17 @@ export const useDeleteUser = () => {
     mutationFn: ({ id, hard }: { id: string; hard: boolean }) =>
       apiFetch<void>(`/operator/users/${id}?hard=${hard}`, { method: "DELETE" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["op", "users"] }),
+  });
+};
+
+export const useRestoreUser = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiFetch<void>(`/operator/users/${id}/restore`, { method: "POST" }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["op", "users"] }),
+      qc.invalidateQueries({ queryKey: ["people"] }),
+    ]),
   });
 };
 

@@ -10,6 +10,7 @@ import { DailyReportPage } from "../features/reports/DailyReportPage";
 import { PeriodReportPage } from "../features/reports/PeriodReportPage";
 import { ReportTemplatePage } from "../features/reportTemplate/ReportTemplatePage";
 import { HallsPage } from "../features/operator/HallsPage";
+import { HallAssignmentPage } from "../features/operator/HallAssignmentPage";
 import { MealTypesPage } from "../features/operator/MealTypesPage";
 import { UsersPage } from "../features/operator/UsersPage";
 import { RulesPage } from "../features/operator/RulesPage";
@@ -47,6 +48,7 @@ export const router = createBrowserRouter([
             element: <RequireRole roles={["operator"]} />,
             children: [
               { path: "/operator/users", element: <UsersPage /> },
+              { path: "/operator/hall-assignment", element: <HallAssignmentPage /> },
               { path: "/operator/halls", element: <HallsPage /> },
               { path: "/operator/meal-types", element: <MealTypesPage /> },
               { path: "/operator/rules", element: <RulesPage /> },

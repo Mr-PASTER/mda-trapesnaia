@@ -8,10 +8,9 @@ venv/
 .ruff_cache/
 .mypy_cache/
 
-# Env / secrets
+# Env files at any depth, including examples and local overrides.
 .env
 .env.*
-!.env.example
 
 # Логи и локальные артефакты
 *.log

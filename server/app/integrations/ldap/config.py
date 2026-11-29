@@ -155,8 +155,11 @@ class LdapSettings(BaseSettings):
         return LdapEndpoint(host=host, port=port, use_ssl=use_ssl)
 
     def import_filter(self) -> str:
-        """Фильтр импорта: ``LDAP_SYNC_FILTER``, иначе ``LDAP_USER_FILTER``."""
-        return (self.sync_filter or self.user_filter or "").strip()
+        """Фильтр импорта с подстановкой шаблона для поиска всех совпадений."""
+        search_filter = (self.sync_filter or self.user_filter or "").strip()
+        for placeholder in LOGIN_PLACEHOLDERS:
+            search_filter = search_filter.replace(placeholder, "*")
+        return search_filter
 
 
 @lru_cache(maxsize=1)

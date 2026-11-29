@@ -138,12 +138,14 @@ gunzip -c /backup/mda-2026-10-06.sql.gz | docker compose exec -T db psql -U mda 
 
 ## Этап 8. Обновление
 
+На сервере из каталога `server/` в клоне проекта:
+
 ```bash
-cd mda-trapesnaia && git pull
-cd server && docker compose up -d --build
+git pull --ff-only && docker compose up -d --build --wait
 ```
 
-`.env` при обновлении не затрагивается. Миграции применятся автоматически при старте.
+Если Git не может обновить текущую ветку без слияния, пересборка не запускается.
+Миграции применяются при старте API, Compose ждёт запуска сервисов.
 
 ## LDAP-аутентификация (необязательно)
 

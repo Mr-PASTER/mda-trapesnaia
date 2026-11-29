@@ -2,33 +2,33 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Hall, MealKind, MealType, User, UserHall, UserRole
+from app.models import (
+    Day, DayHallMeal, Hall, MealKind, MealType, Request, RequestItem, User,
+    UserHall, UserMealDefault, UserRole,
+)
 from app.schemas.report import (
     DailyReportOut, HallPeriodReportOut, HallReportOut, MealReportOut,
     PeriodReportOut, TypeCountOut,
 )
-from app.services import day_view
 
 
 class _Accumulator:
     def __init__(self, type_ids: list[uuid.UUID]) -> None:
-        self.type_ids = type_ids
         self.by_type = {mk: {tid: 0 for tid in type_ids} for mk in MealKind}
         self.reserve = {mk: {tid: 0 for tid in type_ids} for mk in MealKind}
         self.total = {mk: 0 for mk in MealKind}
         self.reserve_total = {mk: 0 for mk in MealKind}
 
-    def add(self, meal_kind: MealKind, type_id: uuid.UUID | None, is_reserve: bool) -> None:
-        if type_id is None or type_id not in self.by_type[meal_kind]:
-            return
-        self.by_type[meal_kind][type_id] += 1
-        self.total[meal_kind] += 1
-        if is_reserve:
-            self.reserve[meal_kind][type_id] += 1
-            self.reserve_total[meal_kind] += 1
+    def add(
+        self, meal_kind: MealKind, type_id: uuid.UUID, count: int, reserve_count: int
+    ) -> None:
+        self.by_type[meal_kind][type_id] += count
+        self.total[meal_kind] += count
+        self.reserve[meal_kind][type_id] += reserve_count
+        self.reserve_total[meal_kind] += reserve_count
 
 
 async def _active_types(db: AsyncSession) -> list[MealType]:
@@ -47,16 +47,6 @@ async def _halls(db: AsyncSession, hall_id: uuid.UUID | None) -> list[Hall]:
     return list((await db.execute(stmt)).scalars().all())
 
 
-async def _eaters(db: AsyncSession, hall_id: uuid.UUID) -> list[User]:
-    stmt = (
-        select(User)
-        .join(UserHall, UserHall.user_id == User.id)
-        .where(User.role == UserRole.eater, User.is_active.is_(True), UserHall.hall_id == hall_id)
-        .order_by(User.login)
-    )
-    return list((await db.execute(stmt)).scalars().all())
-
-
 def _iter_dates(start: date, end: date):
     current = start
     while current <= end:
@@ -64,18 +54,80 @@ def _iter_dates(start: date, end: date):
         current += timedelta(days=1)
 
 
-async def _accumulate(
-    db: AsyncSession, eaters: list[User], dates: list[date],
-    types: list[MealType], fallback_id: uuid.UUID | None, acc: _Accumulator,
-) -> None:
-    for eater in eaters:
-        for day_date in dates:
-            state = await day_view.get_day_state(db, user=eater, day_date=day_date)
-            type_id = state.meal_type_id or fallback_id
-            for item in state.items:
-                if not item.is_served or not item.is_going:
-                    continue
-                acc.add(item.meal_kind, type_id, item.is_reserve)
+async def _report_counts(
+    db: AsyncSession, *, halls: list[Hall], type_ids: list[uuid.UUID], start: date, end: date,
+):
+    if not halls or not type_ids or end < start:
+        return []
+
+    members = (
+        select(User.id.label("user_id"), UserHall.hall_id, User.default_meal_type_id)
+        .join(UserHall, UserHall.user_id == User.id)
+        .where(
+            User.role == UserRole.eater,
+            User.is_active.is_(True),
+            UserHall.hall_id.in_([hall.id for hall in halls]),
+        )
+        .cte("report_members")
+    )
+    # Как в состоянии дня, достаточно подачи хотя бы в одном зале пользователя.
+    served = (
+        select(UserHall.user_id, Day.date.label("day_date"), DayHallMeal.meal_kind)
+        .select_from(Day)
+        .join(DayHallMeal, DayHallMeal.day_id == Day.id)
+        .join(UserHall, UserHall.hall_id == DayHallMeal.hall_id)
+        .where(
+            Day.date.between(start, end),
+            DayHallMeal.is_served.is_(True),
+            UserHall.user_id.in_(select(members.c.user_id)),
+        )
+        .distinct()
+        .subquery("served_meals")
+    )
+    # Даже пустая заявка заменяет настройки по умолчанию целиком.
+    type_id = func.coalesce(
+        case(
+            (Request.id.is_not(None), Request.meal_type_id),
+            else_=members.c.default_meal_type_id,
+        ),
+        type_ids[0],
+    ).label("meal_type_id")
+    stmt = (
+        select(
+            members.c.hall_id, served.c.day_date, served.c.meal_kind, type_id,
+            func.count(), func.count().filter(RequestItem.is_reserve.is_(True)),
+        )
+        .select_from(members)
+        .join(served, served.c.user_id == members.c.user_id)
+        .outerjoin(Request, and_(
+            Request.user_id == members.c.user_id, Request.date == served.c.day_date,
+        ))
+        .outerjoin(RequestItem, and_(
+            RequestItem.request_id == Request.id,
+            RequestItem.meal_kind == served.c.meal_kind,
+        ))
+        .outerjoin(UserMealDefault, and_(
+            Request.id.is_(None),
+            UserMealDefault.user_id == members.c.user_id,
+            UserMealDefault.meal_kind == served.c.meal_kind,
+        ))
+        .where(
+            type_id.in_(type_ids),
+            or_(RequestItem.is_going.is_(True), UserMealDefault.is_going.is_(True)),
+        )
+        .group_by(members.c.hall_id, served.c.day_date, served.c.meal_kind, type_id)
+    )
+    return (await db.execute(stmt)).all()
+
+
+async def _totals_by_hall(
+    db: AsyncSession, *, halls: list[Hall], type_ids: list[uuid.UUID], start: date, end: date,
+) -> dict[uuid.UUID, _Accumulator]:
+    totals = {hall.id: _Accumulator(type_ids) for hall in halls}
+    rows = await _report_counts(db, halls=halls, type_ids=type_ids, start=start, end=end)
+    for hall_id, _, meal_kind, type_id, count, reserve_count in rows:
+        totals[hall_id].add(meal_kind, type_id, count, reserve_count)
+    return totals
 
 
 def _meal_reports(types: list[MealType], acc: _Accumulator) -> list[MealReportOut]:
@@ -102,16 +154,17 @@ async def build_daily_report(
     db: AsyncSession, *, on_date: date, hall_id: uuid.UUID | None = None
 ) -> DailyReportOut:
     types = await _active_types(db)
-    fallback_id = types[0].id if types else None
     type_ids = [t.id for t in types]
+    halls = await _halls(db, hall_id)
+    totals = await _totals_by_hall(
+        db, halls=halls, type_ids=type_ids, start=on_date, end=on_date,
+    )
 
     halls_out: list[HallReportOut] = []
     grand_total = grand_reserve = 0
 
-    for hall in await _halls(db, hall_id):
-        acc = _Accumulator(type_ids)
-        await _accumulate(db, await _eaters(db, hall.id), [on_date], types, fallback_id, acc)
-        meals = _meal_reports(types, acc)
+    for hall in halls:
+        meals = _meal_reports(types, totals[hall.id])
         day_total = sum(m.total for m in meals)
         day_reserve = sum(m.reserve_total for m in meals)
         grand_total += day_total
@@ -131,17 +184,15 @@ async def build_period_report(
     db: AsyncSession, *, start: date, end: date, hall_id: uuid.UUID | None = None
 ) -> PeriodReportOut:
     types = await _active_types(db)
-    fallback_id = types[0].id if types else None
     type_ids = [t.id for t in types]
-    dates = list(_iter_dates(start, end)) if end >= start else []
+    halls = await _halls(db, hall_id)
+    totals = await _totals_by_hall(db, halls=halls, type_ids=type_ids, start=start, end=end)
 
     halls_out: list[HallPeriodReportOut] = []
     grand_total = grand_reserve = 0
 
-    for hall in await _halls(db, hall_id):
-        acc = _Accumulator(type_ids)
-        await _accumulate(db, await _eaters(db, hall.id), dates, types, fallback_id, acc)
-        meals = _meal_reports(types, acc)
+    for hall in halls:
+        meals = _meal_reports(types, totals[hall.id])
         period_total = sum(m.total for m in meals)
         period_reserve = sum(m.reserve_total for m in meals)
         grand_total += period_total
@@ -169,17 +220,16 @@ async def build_period_matrix(
     db: AsyncSession, *, start: date, end: date, hall_id: uuid.UUID | None = None
 ) -> PeriodMatrix:
     types = await _active_types(db)
-    fallback_id = types[0].id if types else None
     type_ids = [t.id for t in types]
     dates = list(_iter_dates(start, end)) if end >= start else []
     halls = await _halls(db, hall_id)
 
-    counts: dict[date, dict[uuid.UUID, _Accumulator]] = {}
-    for hall in halls:
-        eaters = await _eaters(db, hall.id)
-        for day_date in dates:
-            acc = _Accumulator(type_ids)
-            await _accumulate(db, eaters, [day_date], types, fallback_id, acc)
-            counts.setdefault(day_date, {})[hall.id] = acc
+    counts = {
+        day_date: {hall.id: _Accumulator(type_ids) for hall in halls}
+        for day_date in dates if halls
+    }
+    rows = await _report_counts(db, halls=halls, type_ids=type_ids, start=start, end=end)
+    for hall_id, day_date, meal_kind, type_id, count, reserve_count in rows:
+        counts[day_date][hall_id].add(meal_kind, type_id, count, reserve_count)
 
     return PeriodMatrix(types=types, dates=dates, halls=halls, counts=counts)

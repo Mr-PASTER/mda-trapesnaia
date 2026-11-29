@@ -47,21 +47,21 @@ async def test_operator_crud_flow(client, operator_token):
     assert r.status_code == 400
     assert r.json()["detail"] == "last_meal_type"
 
-    # создать питающегося без зала → 400
+    # Залы назначаются после создания карточки.
     r = await client.post("/api/v1/operator/users", headers=h, json={
         "login": "ivan", "password": "pass", "full_name": "Иван",
-        "role": "eater", "hall_ids": [],
+        "role": "eater", "hall_ids": [hall_id],
     })
     assert r.status_code == 400
 
     # корректный питающийся
     r = await client.post("/api/v1/operator/users", headers=h, json={
         "login": "ivan", "password": "pass", "full_name": "Иван",
-        "role": "eater", "hall_ids": [hall_id], "default_meal_type_id": mt_id,
+        "role": "eater", "default_meal_type_id": mt_id,
     })
     assert r.status_code == 201
     user_id = r.json()["id"]
-    assert r.json()["hall_ids"] == [hall_id]
+    assert r.json()["hall_ids"] == []
 
     # настройки
     r = await client.get("/api/v1/operator/settings", headers=h)
@@ -88,11 +88,9 @@ async def test_non_operator_forbidden(client, db_session):
 async def test_password_change_is_rejected_for_ldap_user(client, operator_token, db_session):
     h = await _login(client)
 
-    r = await client.post("/api/v1/operator/halls", json={"name": "Зал №1"}, headers=h)
-    hall_id = r.json()["id"]
     r = await client.post("/api/v1/operator/users", headers=h, json={
         "login": "ldapman", "password": "pass1234", "full_name": "Из каталога",
-        "role": "eater", "hall_ids": [hall_id],
+        "role": "eater",
     })
     assert r.status_code == 201
     user_id = r.json()["id"]
@@ -119,9 +117,11 @@ async def test_role_change_to_operator_detaches_hall(client, operator_token):
     hall_id = r.json()["id"]
     r = await client.post("/api/v1/operator/users", headers=h, json={
         "login": "ivan", "password": "pass", "full_name": "Иван",
-        "role": "eater", "hall_ids": [hall_id],
+        "role": "eater",
     })
     user_id = r.json()["id"]
+    r = await client.put(f"/api/v1/operator/users/{user_id}/halls", json={"hall_ids": [hall_id]}, headers=h)
+    assert r.status_code == 200
 
     r = await client.put(
         f"/api/v1/operator/users/{user_id}", json={"role": "operator"}, headers=h,
