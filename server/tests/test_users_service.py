@@ -1,7 +1,7 @@
 import pytest
 
-from app.models import Hall, MealType, User, UserRole
-from app.services import users
+from app.models import Hall, MealKind, MealType, User, UserRole
+from app.services import defaults, users
 
 
 async def _ctx(db_session):
@@ -27,8 +27,10 @@ async def test_create_eater_has_no_hall_and_can_be_assigned_later(db_session):
     )
     assert u.login == "ivan"
     assert await users.repo.hall_ids_of(db_session, u.id) == set()
+    assert (await defaults.get_defaults(db_session, u)).meals == dict.fromkeys(MealKind, False)
     await users.set_halls(db_session, actor_id=actor.id, user_id=u.id, hall_ids=[hall.id])
     assert await users.repo.hall_ids_of(db_session, u.id) == {hall.id}
+    assert (await defaults.get_defaults(db_session, u)).meals == dict.fromkeys(MealKind, False)
     await users.set_halls(db_session, actor_id=actor.id, user_id=u.id, hall_ids=[])
     assert await users.repo.hall_ids_of(db_session, u.id) == set()
 
@@ -95,14 +97,19 @@ async def test_admin_to_eater_keeps_single_hall(db_session):
     assert remaining <= {hall_a.id, hall_b.id}
 
 
-async def test_operator_to_admin_without_halls_still_fails(db_session):
-    actor, hall, mt = await _ctx(db_session)
+async def test_admin_can_have_no_halls(db_session):
+    actor, hall, _ = await _ctx(db_session)
     user = await users.create_user(
         db_session, actor_id=actor.id, login="acc", password="p",
         full_name="Бух", role=UserRole.accountant, hall_ids=[],
     )
 
-    with pytest.raises(users.InvalidHalls):
-        await users.update_user(
-            db_session, actor_id=actor.id, user_id=user.id, role=UserRole.admin,
-        )
+    updated = await users.update_user(
+        db_session, actor_id=actor.id, user_id=user.id, role=UserRole.admin,
+    )
+    assert updated.role == UserRole.admin
+    assert await users.repo.hall_ids_of(db_session, user.id) == set()
+
+    await users.set_halls(db_session, actor_id=actor.id, user_id=user.id, hall_ids=[hall.id])
+    await users.set_halls(db_session, actor_id=actor.id, user_id=user.id, hall_ids=[])
+    assert await users.repo.hall_ids_of(db_session, user.id) == set()

@@ -10,7 +10,7 @@ from app.services import audit, ldap as ldap_service
 
 _HALL_RULES = {
     UserRole.eater: (0, 1),
-    UserRole.admin: (1, None),
+    UserRole.admin: (0, None),
     UserRole.accountant: (0, 0),
     UserRole.operator: (0, 0),
 }

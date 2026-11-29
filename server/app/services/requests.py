@@ -62,7 +62,7 @@ async def save_day(
 ) -> Request:
     await access.ensure_can_edit_user(db, actor=actor, target=target)
 
-    if target.role == UserRole.eater and not await access.hall_ids_of(db, target.id):
+    if target.role in (UserRole.eater, UserRole.admin) and not await access.hall_ids_of(db, target.id):
         raise DayNotAvailable()
 
     locked = await deadline.is_locked(db, day_date)

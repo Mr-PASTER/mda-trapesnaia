@@ -36,7 +36,7 @@ const ROLE_LABELS: Record<Role, string> = {
 
 const ROLE_HINTS: Record<Role, string> = {
   eater: "можно оставить без зала или назначить один",
-  admin: "нужен минимум один зал",
+  admin: "зал необязателен, можно выбрать несколько",
   accountant: "залы не нужны",
   operator: "залы не нужны",
 };
@@ -74,7 +74,7 @@ function validationMessage(detail: unknown): string | null {
 
 function hallsValid(role: Role, count: number): boolean {
   if (role === "eater") return count <= 1;
-  if (role === "admin") return count >= 1;
+  if (role === "admin") return true;
   return count === 0;
 }
 
@@ -395,7 +395,7 @@ function CreateUserModal({
           Роль
           <RoleSelect value={role} onChange={setRole} />
         </label>
-        <p className="text-xs text-muted">Новый пользователь будет добавлен без зала.</p>
+        <p className="text-xs text-muted">Новый пользователь создаётся без зала. Посещаемость по умолчанию выключена.</p>
         <label className="flex flex-col gap-1 text-sm">
           Тип питания по умолчанию (необязательно)
           <MealTypeSelect mealTypes={mealTypes} value={mealTypeId} onChange={setMealTypeId} />

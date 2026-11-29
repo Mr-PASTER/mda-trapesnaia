@@ -2,6 +2,7 @@ import datetime as dt
 import uuid
 
 import pytest
+from sqlalchemy import delete, select
 
 from app.core.security import hash_password
 from app.models import Day, DayHallMeal, Hall, MealKind, User, UserHall, UserRole
@@ -57,6 +58,31 @@ async def test_admin_lists_eaters_of_hall(client, admin_headers):
     assert r.status_code == 200
     logins = [u["login"] for u in r.json()]
     assert "ivan" in logins
+
+
+async def test_admin_without_hall_has_no_members_or_meal_requests(client, admin_headers, db_session):
+    headers, hall_id = admin_headers
+    await db_session.execute(delete(UserHall).where(
+        UserHall.user_id.in_(select(User.id).where(User.role == UserRole.admin)),
+    ))
+    await db_session.commit()
+
+    people = await client.get("/api/v1/admin/users", headers=headers)
+    assert people.status_code == 200
+    assert people.json() == []
+    outside = await client.get(f"/api/v1/admin/users?hall_id={hall_id}", headers=headers)
+    assert outside.status_code == 403
+
+    day = (dt.date.today() + dt.timedelta(days=DAY_OFFSET)).isoformat()
+    calendar = await client.get(f"/api/v1/me/calendar?from={day}&to={day}", headers=headers)
+    assert calendar.status_code == 200
+    assert not calendar.json()[0]["editable"]
+    assert not any(meal["is_going"] for meal in calendar.json()[0]["items"])
+    request = await client.put(
+        f"/api/v1/me/days/{day}", headers=headers, json={"meals": {"breakfast": True}},
+    )
+    assert request.status_code == 403
+    assert request.json()["detail"] == "day_not_available"
 
 
 async def test_admin_edits_eater_future_day(client, admin_headers):

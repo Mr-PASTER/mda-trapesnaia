@@ -105,5 +105,7 @@ async def get_day_state(
         has_request=has_request,
         deadline_at=deadline_at,
         available=available,
-        editable=available and not locked and (bool(hall_ids) or user.role != UserRole.eater),
+        editable=available and not locked and (
+            bool(hall_ids) or user.role not in (UserRole.eater, UserRole.admin)
+        ),
     )

@@ -32,7 +32,7 @@ export function MenuRoute() {
     );
   }
 
-  if (me?.role === "eater" && me.halls.length === 0) {
+  if ((me?.role === "eater" || me?.role === "admin") && me.halls.length === 0) {
     return (
       <div className="mx-auto max-w-5xl p-4">
         <h1 className="mb-4 text-xl font-semibold">Моё меню</h1>

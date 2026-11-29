@@ -1,9 +1,9 @@
 import pytest
 
 from app.integrations.ldap import LdapIdentity
-from app.models import AuthSource, Hall, User, UserRole
+from app.models import AuthSource, Hall, MealKind, User, UserRole
 from app.repositories import users as users_repo
-from app.services import ldap_users, users
+from app.services import defaults, ldap_users, users
 
 
 def identity(**over):
@@ -38,6 +38,7 @@ async def test_creates_eater_without_hall_even_if_halls_exist(db_session, halls)
     assert user.ldap_uid == "uid-1"
     assert user.is_active is True
     assert await users_repo.hall_ids_of(db_session, user.id) == set()
+    assert (await defaults.get_defaults(db_session, user)).meals == dict.fromkeys(MealKind, False)
 
 
 async def test_updates_name_and_dn_on_second_login(db_session, halls):
