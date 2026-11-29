@@ -277,8 +277,13 @@ gunzip -c /backup/mda-2026-10-06.sql.gz | docker compose exec -T db psql -U mda 
 
 ### Обновление
 
-Команда выполняется на хосте из каталога `server/` в клоне проекта.
+Команда выполняется на хосте из каталога `server/` того же клона, из которого
+запущен Compose.
 
 ```bash
-git pull --ff-only && docker compose up -d --build --wait
+sh ./docker/update.sh
 ```
+
+В Windows PowerShell используйте `.\docker\update.ps1`. Скрипт обновляет текущую
+ветку из её upstream и пересобирает контейнеры. Локальный `server/.env` и том
+PostgreSQL `mda_pgdata` сохраняются.

@@ -1,0 +1,6 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "include": ["ldap_auth", "tests"],
+  "pythonVersion": "3.11"
+}
